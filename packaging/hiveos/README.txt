@@ -1,8 +1,14 @@
 EPZminer 1.0.2 pour HiveOS - mineur personnalise (Epic Cash rx/epic + Zecnero rx/zecnero2)
 ==============================================================================================
 
-Archive HiveOS : epzminer-1.0.2.tar.gz (dossier epzminer/ a l'interieur)
-Installation URL : https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz
+Archive HiveOS : epzminer-1.0.2-hiveos.tar.gz (dossier epzminer-1.0.2/ a l'interieur)
+Installation URL : https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2-hiveos.tar.gz
+
+Nommage HiveOS : HiveOS deduit le nom du mineur et sa version du nom de l'archive en
+coupant au dernier "-" (nom = prefixe, version = dernier segment). Avec
+epzminer-1.0.2-hiveos.tar.gz, HiveOS utilise donc le nom de mineur "epzminer-1.0.2"
+(et non "epzminer") et decompresse l'archive dans /hive/miners/custom/epzminer-1.0.2/.
+Le nom du mineur est rempli automatiquement a partir de l'URL : le laisser tel quel.
 
 EPZminer est un mineur CPU original (C++17) qui mine :
   - Epic Cash  sur les blocs RandomX  (rx/epic, pool EPIC principal) ;
@@ -35,11 +41,11 @@ Contenu de l'archive
 Installation dans HiveOS
 ------------------------
   1. HiveOS -> Miners -> Ajouter un mineur personnalise (Custom miner).
-  2. Nom du mineur : epzminer
-     URL d'installation : https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz
-     (HiveOS telecharge l'archive, la decompresse dans /hive/miners/custom/epzminer et
-     se met a jour tout seul quand une nouvelle URL est indiquee.)
-  3. Creer une flight sheet avec le mineur "epzminer" (ou "Custom" avec le nom epzminer) :
+  2. Nom du mineur : epzminer-1.0.2  (rempli automatiquement a partir de l'URL ; ne pas
+     mettre "epzminer" seul : HiveOS repondrait "Custom miner name should be epzminer-1.0.2")
+     URL d'installation : https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2-hiveos.tar.gz
+     (HiveOS telecharge l'archive et la decompresse dans /hive/miners/custom/epzminer-1.0.2.)
+  3. Creer une flight sheet avec le mineur "epzminer-1.0.2" (Custom) :
        Wallet and worker template : portefeuille + .%WORKER_NAME%
        Pool URL                   : hote:port du pool
        Pass                       : x (ou le mot de passe du pool)
@@ -131,14 +137,16 @@ Journal (extraits)
 
 Mise a jour
 -----------
-  Remplacer l'URL d'installation par la nouvelle version (epzminer-<version>.tar.gz) :
-  HiveOS reinstalle le paquet dans /hive/miners/custom/epzminer. La configuration
-  (epzminer.conf) est regeneree a chaque demarrage depuis la flight sheet.
+  La nouvelle version a pour archive epzminer-<nouvelle_version>-hiveos.tar.gz et pour
+  nom de mineur HiveOS "epzminer-<nouvelle_version>" (ex. epzminer-1.0.3) : reappliquer
+  l'installation avec la nouvelle URL puis selectionner le nouveau mineur dans la
+  flight sheet (l'ancien dossier /hive/miners/custom/epzminer-1.0.2 peut etre supprime).
+  La configuration (epzminer.conf) est regeneree a chaque demarrage depuis la flight sheet.
 
 Test rapide hors HiveOS (meme machine, sans agent)
 ---------------------------------------------------
-  mkdir -p /tmp/hiveos-test && tar -C /tmp/hiveos-test -xzf epzminer-1.0.2.tar.gz
-  cd /tmp/hiveos-test/epzminer
+  mkdir -p /tmp/hiveos-test && tar -C /tmp/hiveos-test -xzf epzminer-1.0.2-hiveos.tar.gz
+  cd /tmp/hiveos-test/epzminer-1.0.2
   export CUSTOM_CONFIG_FILENAME=/tmp/hiveos-test/epzminer.conf
   CUSTOM_URL=stratum.zecnero.org:3333 \
   CUSTOM_TEMPLATE='nu1...votre_adresse.rig01' \
@@ -147,7 +155,7 @@ Test rapide hors HiveOS (meme machine, sans agent)
   mapfile -t ARGS < /tmp/hiveos-test/epzminer.conf
   ./epzminer "${ARGS[@]}"
   # statistiques : curl -s http://127.0.0.1:4444/1/summary
-  # Sous HiveOS, h-config.sh ecrit /hive/miners/custom/epzminer/epzminer.conf,
+  # Sous HiveOS, h-config.sh ecrit /hive/miners/custom/epzminer-1.0.2/epzminer.conf,
   # h-run.sh lance le mineur et h-stats.sh est appele par l'agent.
 
 Licence

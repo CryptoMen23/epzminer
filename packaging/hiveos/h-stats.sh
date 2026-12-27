@@ -19,7 +19,7 @@ epz_hive_stats_collect() {
     self_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
     if [[ -z ${CUSTOM_LOG_BASENAME:-} || -z ${CUSTOM_VERSION:-} ]]; then
         manifest="$self_dir/h-manifest.conf"
-        [[ -r $manifest ]] || manifest="/hive/miners/custom/epzminer/h-manifest.conf"
+        [[ -r $manifest ]] || manifest="/hive/miners/custom/epzminer-1.0.2/h-manifest.conf"
         [[ -r $manifest ]] && . "$manifest" 2>/dev/null
     fi
     log_file="${CUSTOM_LOG_BASENAME:-/var/log/miner/epzminer/epzminer}.log"

@@ -2,6 +2,11 @@
 # EPZminer - integration HiveOS : genere la configuration ($CUSTOM_CONFIG_FILENAME)
 # a partir de la flight sheet du mineur personnalise.
 #
+# Nommage HiveOS : l'archive s'appelle epzminer-<version>-hiveos.tar.gz. HiveOS en
+# deduit le nom du mineur (epzminer-<version>, prefixe avant le dernier "-") et sa
+# version ("hiveos") ; l'archive contient donc un dossier epzminer-<version>/ et
+# CUSTOM_CONFIG_FILENAME pointe vers /hive/miners/custom/epzminer-<version>/.
+#
 # Ce script est SOURCE par HiveOS : pas de "set -e", pas de "exit" quand il est
 # source, et toutes les variables de travail restent locales a une fonction.
 #
@@ -38,7 +43,7 @@ epz_hive_config_gen() {
     if [[ -z $conf && -n $self_dir && -f "$self_dir/h-manifest.conf" ]]; then
         conf="$(sed -n 's/^[[:space:]]*CUSTOM_CONFIG_FILENAME=//p' "$self_dir/h-manifest.conf" | tail -n 1 | tr -d "\"'")"
     fi
-    [[ -n $conf ]] || conf="${self_dir:-/hive/miners/custom/epzminer}/epzminer.conf"
+    [[ -n $conf ]] || conf="${self_dir:-/hive/miners/custom/epzminer-1.0.2}/epzminer.conf"
 
     url="${CUSTOM_URL:-}"
     template="${CUSTOM_TEMPLATE:-}"

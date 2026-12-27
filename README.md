@@ -86,7 +86,7 @@ de XMRig. C'est un temps de hachage, pas un prélèvement sur les partages de l'
 ```bash
 make -j8          # build/epzminer + libepzminer_rxepic.so + libepzminer_rxzmr.so
 make test         # auto-test RandomX (rx/epic + vecteurs officiels rx/zecnero2) + protocole + frais
-make package      # dist/epzminer-1.0.2-mmpos.tar.gz et dist/epzminer-1.0.2.tar.gz (HiveOS) + .sha256
+make package      # dist/epzminer-1.0.2-mmpos.tar.gz et dist/epzminer-1.0.2-hiveos.tar.gz + .sha256
 ```
 
 Prérequis : Linux x86-64, g++ (C++17), make. Pas de dépendance de compilation hors
@@ -165,13 +165,19 @@ la mémoire/hugepages (~4,8 Go et ~2432 pages de 2 Mo pour les deux moteurs) et 
 
 ## Paquet HiveOS
 
-`make package` produit aussi `dist/epzminer-1.0.2.tar.gz` (+ `.sha256`), l'archive de
-mineur personnalisé HiveOS (nom imposé par HiveOS : `epzminer-<version>.tar.gz`, dossier
-unique `epzminer/`) : `epzminer`, les deux `.so`, `h-manifest.conf`, `h-config.sh`,
-`h-run.sh`, `h-stats.sh`, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.txt` et `source/`.
+`make package` produit aussi `dist/epzminer-1.0.2-hiveos.tar.gz` (+ `.sha256`), l'archive
+de mineur personnalisé HiveOS : `epzminer`, les deux `.so`, `h-manifest.conf`,
+`h-config.sh`, `h-run.sh`, `h-stats.sh`, `README.txt`, `LICENSE`,
+`THIRD_PARTY_NOTICES.txt` et `source/`.
 
-- **Installation** : HiveOS → Miners → mineur personnalisé, nom `epzminer`, URL
-  d'installation `https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz`.
+- **Nommage** : HiveOS coupe le nom de l'archive au dernier `-` pour en déduire le nom
+  du mineur et sa version. `epzminer-1.0.2-hiveos.tar.gz` donne donc le nom de mineur
+  **`epzminer-1.0.2`** et un dossier interne `epzminer-1.0.2/` (un suffixe après la version
+  casserait l'installation automatique : HiveOS exige un dossier `epzminer-<version>/`
+  et que le nom saisi corresponde).
+- **Installation** : HiveOS → Miners → mineur personnalisé, nom `epzminer-1.0.2`
+  (rempli depuis l'URL), URL d'installation
+  `https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2-hiveos.tar.gz`.
 - **Flight sheet** : `Wallet and worker template` (le `%WORKER_NAME%` est remplacé),
   `Pool URL`, `Pass`, et `Extra config arguments` pour les options (`-t N`,
   `--donate-level N`, `--api-port N`, ou un second pool
@@ -224,8 +230,8 @@ un patch local de l'allocateur pour les pages transparentes 2 Mo), vecteurs Zecn
 - **1.0.2** : frais de développement 1 % du temps de minage (connexion de frais séparée sur
   le pool de l'utilisateur, portefeuilles du projet, `--donate-level` 1 à 50, statistiques
   et journal dédiés, `epzminer.donate` dans l'API et le tableau de bord) ; paquet
-  HiveOS `epzminer-1.0.2.tar.gz` (h-manifest, h-config, h-run, h-stats) en plus du
-  paquet mmpOS.
+  HiveOS `epzminer-1.0.2-hiveos.tar.gz` (h-manifest, h-config, h-run, h-stats) en
+  plus du paquet mmpOS.
 - **1.0.1** : threads auto calqués sur le cache L3 (comme XMRig), `--threads-force`, presets
   MSR par génération Zen 1 à 5, scratchpads RandomX en pages transparentes 2 Mo (THP),
   champs `msr` et `threads_recommended` dans l'API et le tableau de bord.

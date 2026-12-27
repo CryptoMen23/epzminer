@@ -1,0 +1,75 @@
+EPZminer - notices des composants tiers
+=======================================
+
+EPZminer n'embarque aucun code de XMRig, Rabid Miner ou d'un autre mineur.
+Les moteurs de preuve de travail sont les bibliotheques RandomX officielles
+(BSD-3), utilisees telles quelles en tant qu'algorithmes PoW, compilees en
+deux variantes separees :
+  - rx/epic     : RandomX v1.2.1 + configuration Epic Cash (cles AES et
+                  compteurs d'instructions RandomWOW) ;
+  - rx/zecnero2 : RandomX v2.0.1 (tevador/RandomX, commit aaafe713) avec le
+                  sel Argon2d "ZecneroRX\x01" (specification Zecnero 5.4.1),
+                  seul parametre different de RandomX v2 de reference.
+
+------------------------------------------------------------------------
+RandomX v1.2.1 (https://github.com/tevador/RandomX) - BSD-3-Clause
+RandomX v2.0.1 (https://github.com/tevador/RandomX, commit aaafe713) - BSD-3-Clause
+Copyright (c) 2018-2019, tevador <tevador@gmail.com>
+Copyright (c) 2014-2019, The Monero Project
+Tous droits reserves.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------
+Modification locale de l'allocateur (EPZminer 1.0.1)
+Le fichier allocator.cpp des deux variantes RandomX a ete modifie par EPZminer
+(third_party/overrides/thp/allocator.cpp) : les allocations standard de 2 Mo ou
+plus (scratchpad des machines virtuelles, cache ou dataset lorsque les hugepages
+explicites manquent) utilisent mmap avec alignement sur 2 Mo et madvise(MADV_HUGEPAGE)
+afin d'obtenir des pages transparentes de 2 Mo. En cas d'echec, l'allocation
+d'origine est utilisee. Aucune modification de l'algorithme RandomX ni des hashes.
+
+------------------------------------------------------------------------
+Variante rx/epic
+La variante rx/epic reprend la configuration Epic Cash de RandomX
+(compteurs d'instructions RandomWOW et cles AES du generateur 4R propres
+a Epic Cash), telle que publiee par le projet EpicCash/randomx. Le cache et
+le dataset sont ceux de rx/0 (sel "RandomX\x03", 256 Mo + 2,1 Go).
+
+------------------------------------------------------------------------
+Variante rx/zecnero2 : sel Zecnero et vecteurs de test
+Le sel Argon2d "ZecneroRX\x01" est le parametre public de la specification
+Zecnero (section 5.4.1, https://zecnero.org/zecnero-protocol.pdf) utilise
+par la chaine Zecnero pour rx/zecnero2. Les vecteurs de test officiels
+(third_party/zecnero/vectors-v2.json) proviennent du depot randomx-vectors
+du projet Zecnero (https://gitlab.com/zecnero/randomx-vectors, branche
+v2f/v2-vectors), distribues sous licence MIT ou Apache-2.0 au choix
+(voir third_party/zecnero/LICENSE-MIT et LICENSE-APACHE).
+Copyright (c) 2026 Zecnero contributors.
+
+------------------------------------------------------------------------
+OpenSSL (charge dynamiquement a l'execution, uniquement pour TLS)
+Les bibliotheques systeme libssl/libcrypto ne sont pas redistribuees dans
+ce paquet ; elles sont utilisees si presentes sur la machine.

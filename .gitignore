@@ -1,0 +1,17 @@
+# Artefacts de construction et paquets
+/build/
+/dist/
+*.o
+*.d
+*.so
+*.a
+*.tar.gz
+*.sha256
+
+# Journaux et fichiers locaux
+*.log
+*.swp
+*~
+.vscode/
+.idea/
+__pycache__/

@@ -1,0 +1,206 @@
+# EPZminer
+
+Mineur CPU original (C++17) pour **Epic Cash** (`rx/epic`) et **Zecnero** (`rx/zecnero2`).
+Quand Epic Cash est sur un bloc RandomX, EPZminer mine EPIC ; quand le bloc Epic Cash
+est en ProgPoW/Cuckoo, il bascule immédiatement sur Zecnero (repli). Sans pool EPIC
+configuré, il mine Zecnero seul.
+
+Le code du mineur (CLI, stratum EPIC et Zecnero, ordonnanceur, threads, API, tableau de
+bord, journal) est original : aucun code de XMRig, Rabid Miner ou autre mineur n'est
+utilisé. Les moteurs PoW sont les bibliothèques RandomX officielles (BSD-3), compilées
+isolément et chargées par `dlopen` :
+
+| Bibliothèque | Algorithme | Base |
+|---|---|---|
+| `libepzminer_rxepic.so` | `rx/epic` | RandomX v1.2.1 + configuration Epic Cash |
+| `libepzminer_rxzmr.so` | `rx/zecnero2` | RandomX v2.0.1 + sel Argon2d `ZecneroRX\x01` |
+
+Frais de développement : **1 % du temps de minage** (voir [Frais de développement](#frais-de-développement-1-)).
+
+Dépôt : <https://github.com/iwen31000/epzminer> — licence MIT (voir `LICENSE`).
+
+## Performances (1.0.1)
+
+- **Threads automatiques** : EPZminer calcule le nombre de threads comme XMRig, à partir du
+  cache L3 (2 Mo par thread de minage RandomX, par domaine L3/CCX) : 24 threads sur un
+  3900X (4 CCX de 3 cœurs à 16 Mo), 32 sur un 5950X, 7945HX ou 7950X. L'affinité place
+  d'abord un thread par cœur physique dans chaque CCD, puis les frères SMT si le cache L3
+  le permet. `-t N` est un maximum, plafonné à cette recommandation (ce qui permet de
+  garder `-t 32` dans un profil mmpOS sans pénaliser un 3900X) ; `--threads-force` autorise
+  à dépasser la recommandation.
+- **MSR AMD par génération** : preset `ryzen_17h` (Zen 1/2, familles 0x17), `ryzen_19h`
+  (Zen 3), `ryzen_19h_zen4` (Zen 4, modèles 0x61/0x75) et `ryzen_1Ah_zen5` (Zen 5), avec
+  les valeurs de XMRig. Nécessite root et `/dev/cpu/N/msr` ; valeurs d'origine restaurées à
+  l'arrêt. `--randomx-wrmsr=0` désactive.
+- **Scratchpads en pages de 2 Mo** : les allocations RandomX de 2 Mo et plus (scratchpad
+  de chaque thread, et cache/dataset lorsque les hugepages explicites manquent) passent
+  par `mmap` aligné sur 2 Mo + `MADV_HUGEPAGE` (pages transparentes du noyau, THP). Les
+  scratchpads ne puisent donc pas dans le pool hugetlb, et un dataset qui n'a pas eu de
+  hugepage (ex. second moteur sur un pool juste) est quand même en pages de 2 Mo.
+
+## Moteur Zecnero (rx/zecnero2)
+
+- Entrée hachée : en-tête de **140 octets** ; nonce sur les octets **108..111** (4 octets),
+  extra-nonce du pool dans les octets 112..139.
+- `hash = RandomX_v2(blob)` (sel `ZecneroRX\x01`) ; `commitment = Blake2b-256(blob || hash)`.
+- La valeur comparée à la cible est le **commitment** (8 derniers octets en little-endian,
+  même règle que le stratum XMRig/Zecnero).
+- `submit` : `result` = commitment, `commitment` = hash v2 brut, `algo` = `rx/zecnero2`,
+  `nonce` = 4 octets hex, `id` = session.
+- `login` : `algo: ["rx/zecnero2"]`, `extensions` gérées (`algo`, `keepalive`).
+- `rx/zecnero` (v1, testnet) et `rx/0` sont refusés proprement.
+- TLS : épinglage SHA-256 du certificat (`--tls-fingerprint`) ; pour
+  `stratum.zecnero.org`, le port 3334 active TLS et épingle l'empreinte officielle
+  `7b9008238d300004c54c1aa4652eaeca6a75263f0bbc0fb37216f329b5fbeb19` par défaut.
+
+## Frais de développement (1 %)
+
+EPZminer reverse **1 % de son temps de minage** au développement du projet, sur le principe
+de XMRig. C'est un temps de hachage, pas un prélèvement sur les partages de l'utilisateur :
+
+- **Comptabilité** : chaque seconde de minage pour l'utilisateur crédite 1/99 s de dette de
+  frais (soit exactement 1 % sur la durée). Une fenêtre de frais de 60 s démarre quand la
+  dette atteint 60 s, c'est-à-dire après environ 99 min de minage utilisateur, puis la dette
+  est remboursée seconde par seconde. Si la fenêtre est interrompue (pool de frais coupé,
+  plus de job disponible), la dette restante est reportée à la fenêtre suivante. La dette est
+  plafonnée à 10 min et une fenêtre à 2 min. Aucun frais n'est compté quand le mineur ne
+  mine pas (pool indisponible, pas de job).
+- **Connexion de frais** : pendant la fenêtre, le mineur ouvre une connexion séparée vers
+  le même pool que celui configuré par l'utilisateur pour la pièce concernée (même hôte,
+  même port, même TLS), mais avec le portefeuille du projet. Les jobs et partages de frais
+  sont isolés : files dédiées, journal avec le module `frais`, statistiques utilisateur
+  inchangées (les partages de frais sont comptés à part dans `epzminer.donate`).
+- **Portefeuilles du projet** :
+  - Epic Cash : `esZPrcqMTYSzbNiWZBX6y5jtLChE4Au8kUmiphgFi398UbP81Lym@epicbox.stackwallet.com`
+  - Zecnero : `nu1znk0r67cdn6av35nnn5nefftcama2dtexmexcr8e8nfuvlq72rrjg8vs83mml9smfyxq04kxyagm02d0859d74c5hput4643uys4u9d7`
+- **Réglage** : `--donate-level N` fixe le pourcentage (défaut 1, minimum 1, maximum 50).
+  `--no-donate` / `--no-fee` sont acceptés pour la compatibilité des lanceurs mais ignorés
+  (avertissement) : le minimum est 1 %. Le code étant sous licence MIT, chacun reste libre
+  de le modifier.
+- **Transparence** : le journal indique le début et la fin de chaque fenêtre, ainsi que les
+  partages de frais (`frais accepted …`). L'API expose `epzminer.donate` et le tableau de
+  bord affiche l'état des frais.
+
+## Compilation
+
+```bash
+make -j8          # build/epzminer + libepzminer_rxepic.so + libepzminer_rxzmr.so
+make test         # auto-test RandomX (rx/epic + vecteurs officiels rx/zecnero2) + protocole + frais
+make package      # dist/epzminer-1.0.2-mmpos.tar.gz (+ .sha256)
+```
+
+Prérequis : Linux x86-64, g++ (C++17), make. Pas de dépendance de compilation hors
+libdl/pthread ; OpenSSL (libssl) est chargé dynamiquement, uniquement pour TLS.
+
+## Utilisation
+
+Zecnero seul (pool officiel) :
+
+```bash
+./build/epzminer -o stratum.zecnero.org:3333 -u nu1… -a rx/zecnero2 -p x -t 16 --api-port 4444
+```
+
+EPIC + Zecnero (EPIC principal, Zecnero en repli) :
+
+```bash
+./build/epzminer -o <pool EPIC>:3333 -a rx/epic -u <portefeuille EPIC> -p x \
+                 -o stratum.zecnero.org:3333 -a rx/zecnero2 -u nu1… -p x \
+                 -t 32 --api-port 4444
+```
+
+Zecnero en TLS (port 3334, certificat officiel épinglé automatiquement) :
+
+```bash
+./build/epzminer -o stratum.zecnero.org:3334 -u nu1… -a rx/zecnero2
+```
+
+Autres options : `--tls-fingerprint <hex64>`, `--coin EPIC|ZECNERO`, `--rig-id`, `-t`,
+`--threads-force`, `--cpu-max-threads-hint`, `--cpu-affinity`, `--huge-pages`/`--no-huge-pages`,
+`--randomx-init`, `--randomx-wrmsr[=0]`, `--randomx-no-rdmsr`, `--api-port`, `--log-file`,
+`--debug`, `--dry-run`, `--self-test`, `--benchmark [--benchmark-algo rx/epic|rx/zecnero2]`,
+`--lib-dir`, `--donate-level <N>` (frais de développement : défaut 1, minimum 1, maximum 50).
+
+## API locale et tableau de bord
+
+`--api-port 4444` (ou `--http-port`, `--api-enable`) expose sur `127.0.0.1` uniquement :
+
+- `GET /` : tableau de bord HTML autonome (thème sombre, français, rafraîchi toutes les
+  2 s) : débit, pièce active, job, partages par pièce, tours EPIC/Zecnero, état des
+  deux pools, datasets/hugepages, système ;
+- `GET /1/summary` : JSON compatible XMRig/mmpOS (`hashrate`, `results`, `connection`,
+  `mode` = `epic+zecnero`/`epic`/`zecnero`) + bloc `epzminer` :
+  - `epzminer.threads`, `threads_recommended`, `threads_requested` ; `epzminer.msr`
+    (`applied`, `preset`, `cpu`) ;
+  - `epzminer.active` : source, algo, pool, job, hauteur, difficulté, âge ;
+  - `epzminer.epic` / `epzminer.zmr` : pool, connexion, hauteur/diff, dataset prêt,
+    mode (`full`/`light`), hugepages, initialisation, graine ;
+  - `epzminer.stats.{epic,zmr}.{accepted,rejected}` ;
+  - `epzminer.turns.{switches,epic_ms,zmr_ms,last_switch_age_ms}` ;
+  - `epzminer.active.dev` (job de frais en cours) et `epzminer.donate` : `level`, `min_level`,
+    `max_level`, `active`, `source`, `debt_ms`, `paid_ms`, `user_ms`, `windows`, `accepted`,
+    `rejected`, `epic_wallet`, `zmr_wallet`. Les partages de frais ne sont pas comptés dans
+    `results` ni dans `epzminer.stats`.
+
+## Journal
+
+Format identique aux outils du parc (mmp-stats.sh, FarmPilot) :
+
+```
+[2026-12-25 20:39:17.141]  miner    speed 10s/60s/15m 2.45 2.45 2.45 kH/s max 2.48 kH/s
+[2026-12-25 20:41:08.749]  cpu      accepted (1/0) diff 1.29M (234 ms) [ZMR]
+[2026-12-25 20:38:37.786]  cpu      bascule ZMR -> EPIC : bloc RandomX hauteur 1002, rx/epic, diff 1.20K, pool 127.0.0.1:17001
+[2026-12-25 20:38:15.753]  cpu      bascule EPIC -> ZMR (repli) : bloc EPIC progpow (non-RandomX), rx/zecnero2, diff 1.20K, pool 127.0.0.1:17002
+[2026-12-25 20:38:37.786]  cpu      [CPU] [2026-12-25 20:38:37.786] Epic RandomX turn hauteur 1002, rx/epic, diff 1.20K
+[2026-12-25 20:38:15.753]  cpu      [CPU] [2026-12-25 20:38:15.753] Zecnero turn bloc EPIC progpow, repli ZMR rx/zecnero2, diff 1.20K
+```
+
+## Paquet mmpOS
+
+`make package` produit `dist/epzminer-1.0.2-mmpos.tar.gz` (+ `.sha256`) :
+`epzminer`, les deux `.so`, `mmp-external.conf`, `mmp-stats.sh`, `mmp-launch.sh`,
+`mmp-launcher.sh`, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.txt` et `source/`.
+La ligne de commande mmpOS commence par `./epzminer` (sans `sudo` ni `cd`).
+Voir `packaging/README.txt` pour les profils mmpOS (deux pools ou Zecnero seul),
+la mémoire/hugepages (~4,8 Go et ~2432 pages de 2 Mo pour les deux moteurs) et les limites.
+
+## Journal (nouvelles lignes 1.0.1)
+
+```
+[2026-12-25 20:10:15.019]  cpu      24 threads (recommande 24 pour 12 coeurs / 24 CPU logiques), affinite oui, hugepages activees, initialisation dataset auto
+[2026-12-25 20:10:15.019]  msr      preset MSR AMD zen1-2 (ryzen_17h) applique (famille 0x17 modele 0x71) : 96 registre(s) modifies sur 24 CPU logiques (0 erreur(s))
+[2026-12-25 20:10:15.019]  msr      preset MSR AMD zen3 (ryzen_19h) applique (famille 0x19 modele 0x21) : 128 registre(s) modifies sur 32 CPU logiques (0 erreur(s))
+```
+
+## Tests
+
+- `--self-test` : `rx/epic` (vecteur historique) + 6 vecteurs officiels `rx/zecnero2`
+  (`third_party/zecnero/vectors-v2.json`) — hash **et** commitment, en `calculate_hash`
+  et dans le pipeline `first/next` ; tests protocole (jobs EPIC/ZMR, refus des
+  algorithmes/taille de blob invalides, cible, JSON, submit).
+- Test de bout en bout effectué hors ligne avec faux pools EPIC + ZMR (bascules
+  EPIC → ZMR → EPIC, partages routés par pièce, commitments revérifiés avec la
+  bibliothèque RandomX v2) et avec le pool officiel `stratum.zecnero.org:3333`
+  (partages acceptés, 0 rejet), y compris TLS 3334 avec empreinte épinglée.
+- 1.0.1 : mesure locale sur Xeon 14 cœurs/28 threads (sans hugepages) : allocateur THP
+  +34 % (4,07 → 5,47 kH/s en rx/epic, 14 threads), `--self-test` et test combiné
+  EPIC+ZMR (44 partages EPIC + 57 ZMR acceptés, 0 rejet) OK.
+- 1.0.2 : frais de développement 1 % (comptabilité testée dans `--self-test`, fenêtre réelle
+  validée sur `stratum.zecnero.org:3333` avec `--donate-level 50` : 60 s utilisateur, 60 s
+  de frais, partage de frais accepté, retour immédiat au minage utilisateur, API
+  `epzminer.donate` et tableau de bord à jour).
+
+## Licence
+
+MIT (voir `LICENSE`, copie dans `packaging/LICENSE`). Composants tiers : RandomX (BSD-3, avec
+un patch local de l'allocateur pour les pages transparentes 2 Mo), vecteurs Zecnero
+(MIT/Apache-2.0) — voir `packaging/THIRD_PARTY_NOTICES.txt`.
+
+## Historique
+
+- **1.0.2** : frais de développement 1 % du temps de minage (connexion de frais séparée sur
+  le pool de l'utilisateur, portefeuilles du projet, `--donate-level` 1 à 50, statistiques
+  et journal dédiés, `epzminer.donate` dans l'API et le tableau de bord).
+- **1.0.1** : threads auto calqués sur le cache L3 (comme XMRig), `--threads-force`, presets
+  MSR par génération Zen 1 à 5, scratchpads RandomX en pages transparentes 2 Mo (THP),
+  champs `msr` et `threads_recommended` dans l'API et le tableau de bord.
+- 1.0.0 : version initiale (Epic Cash `rx/epic` + Zecnero `rx/zecnero2`).

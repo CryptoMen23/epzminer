@@ -86,7 +86,7 @@ de XMRig. C'est un temps de hachage, pas un prélèvement sur les partages de l'
 ```bash
 make -j8          # build/epzminer + libepzminer_rxepic.so + libepzminer_rxzmr.so
 make test         # auto-test RandomX (rx/epic + vecteurs officiels rx/zecnero2) + protocole + frais
-make package      # dist/epzminer-1.0.2-mmpos.tar.gz et dist/epzminer-1.0.2-hiveos.tar.gz + .sha256
+make package      # dist/epzminer-1.0.2-{mmpos,hiveos,linux}.tar.gz + .sha256
 ```
 
 Prérequis : Linux x86-64, g++ (C++17), make. Pas de dépendance de compilation hors
@@ -163,6 +163,24 @@ La ligne de commande mmpOS commence par `./epzminer` (sans `sudo` ni `cd`).
 Voir `packaging/README.txt` pour les profils mmpOS (deux pools ou Zecnero seul),
 la mémoire/hugepages (~4,8 Go et ~2432 pages de 2 Mo pour les deux moteurs) et les limites.
 
+## Paquet Linux
+
+`make package` produit aussi `dist/epzminer-1.0.2-linux.tar.gz` (+ `.sha256`) : archive
+générique Linux (x86-64) avec `epzminer`, les deux `.so`, `README.txt` (démarrage rapide,
+exemples Zecnero seul / EPIC seul / EPIC + Zecnero, options, API, exemple de service
+systemd, compilation), `LICENSE`, `THIRD_PARTY_NOTICES.txt` et `source/`.
+
+```bash
+tar -xzf epzminer-1.0.2-linux.tar.gz
+cd epzminer-1.0.2
+./epzminer -o stratum.zecnero.org:3333 -a rx/zecnero2 \
+           -u 'nu1...<votre_adresse>.<worker>' -p x -t 16 --api-port 4444
+```
+
+Les deux `.so` doivent rester à côté du binaire (ou être indiqués par `--lib-dir`).
+Binaires précompilés sur Ubuntu 24.04 : glibc ≥ 2.38 requise (recompiler depuis `source/`
+sur une distribution plus ancienne). Voir `packaging/linux/README.txt` pour le détail.
+
 ## Paquet HiveOS
 
 `make package` produit aussi `dist/epzminer-1.0.2-hiveos.tar.gz` (+ `.sha256`), l'archive
@@ -199,7 +217,8 @@ de mineur personnalisé HiveOS : `epzminer`, les deux `.so`, `h-manifest.conf`,
 
 ## Tests
 
-- Intégration HiveOS : `h-config.sh` (profils Zecnero seul, EPIC seul, EPIC + Zecnero,
+- Paquets Linux / HiveOS : archive Linux extraite et testée (`--self-test`, `--dry-run`,
+  minage réel) ; intégration HiveOS : `h-config.sh` (profils Zecnero seul, EPIC seul, EPIC + Zecnero,
   `%WORKER_NAME%`, `--api-port` par défaut), `h-run.sh` (lecture sans `eval`,
   journal `/var/log/miner/epzminer/epzminer.log`) et `h-stats.sh` (API /1/summary,
   repli sans jq et repli journal) testés localement ; `--self-test` :
@@ -230,8 +249,8 @@ un patch local de l'allocateur pour les pages transparentes 2 Mo), vecteurs Zecn
 - **1.0.2** : frais de développement 1 % du temps de minage (connexion de frais séparée sur
   le pool de l'utilisateur, portefeuilles du projet, `--donate-level` 1 à 50, statistiques
   et journal dédiés, `epzminer.donate` dans l'API et le tableau de bord) ; paquet
-  HiveOS `epzminer-1.0.2-hiveos.tar.gz` (h-manifest, h-config, h-run, h-stats) en
-  plus du paquet mmpOS.
+  HiveOS `epzminer-1.0.2-hiveos.tar.gz` (h-manifest, h-config, h-run, h-stats) et
+  archive Linux générique `epzminer-1.0.2-linux.tar.gz`, en plus du paquet mmpOS.
 - **1.0.1** : threads auto calqués sur le cache L3 (comme XMRig), `--threads-force`, presets
   MSR par génération Zen 1 à 5, scratchpads RandomX en pages transparentes 2 Mo (THP),
   champs `msr` et `threads_recommended` dans l'API et le tableau de bord.

@@ -1,5 +1,10 @@
 # EPZminer
 
+[![Release](https://img.shields.io/github/v/release/CryptoMen23/epzminer)](https://github.com/CryptoMen23/epzminer/releases)
+![Téléchargements](https://img.shields.io/github/downloads/CryptoMen23/epzminer/total)
+![Licence](https://img.shields.io/github/license/CryptoMen23/epzminer)
+![Plateformes](https://img.shields.io/badge/plateformes-Linux%20%7C%20HiveOS%20%7C%20mmpOS-blue)
+
 Mineur CPU original (C++17) pour **Epic Cash** (`rx/epic`) et **Zecnero** (`rx/zecnero2`).
 Quand Epic Cash est sur un bloc RandomX, EPZminer mine EPIC ; quand le bloc Epic Cash
 est en ProgPoW/Cuckoo, il bascule immédiatement sur Zecnero (repli). Sans pool EPIC
@@ -237,6 +242,25 @@ de mineur personnalisé HiveOS : `epzminer`, les deux `.so`, `h-manifest.conf`,
   validée sur `stratum.zecnero.org:3333` avec `--donate-level 50` : 60 s utilisateur, 60 s
   de frais, partage de frais accepté, retour immédiat au minage utilisateur, API
   `epzminer.donate` et tableau de bord à jour).
+
+## Statistiques GitHub et suivi
+
+Le README affiche des badges (release, téléchargements, licence). Pour voir le détail :
+
+```bash
+make stats            # ou ./scripts/stats-github.sh [owner/repo]
+```
+
+`make stats` interroge l'API GitHub via `gh` (authentifié) et affiche : étoiles / forks /
+watchers, téléchargements de chaque fichier des releases, vues et clones du dépôt
+(14 derniers jours), sites référents et pages les plus consultées.
+
+- Un compteur de téléchargement repart à zéro quand le fichier est remplacé sur la release
+  (`gh release upload --clobber`).
+- Vues et clones incluent les robots et GitHub ne garde que 14 jours d'historique.
+- L'usage réel du mineur (pas seulement le téléchargement) se lit sur les portefeuilles de
+  frais des pools : les fenêtres de frais de 1 % n'arrivent qu'après ~99 min de minage
+  utilisateur, sur le pool de chaque utilisateur.
 
 ## Licence
 

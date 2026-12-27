@@ -4,6 +4,7 @@
 #   make clean      : nettoie build/
 #   make test       : auto-test RandomX + protocole
 #   make package    : construit les archives mmpOS, HiveOS et Linux dans dist/
+#   make stats      : statistiques GitHub (telechargements, vues, clones, etoiles)
 
 CXX      ?= g++
 CC       ?= gcc
@@ -19,7 +20,7 @@ DEP := $(OBJ:.o=.d)
 
 RXLIB := build/libepzminer_rxzmr.so build/libepzminer_rxepic.so
 
-.PHONY: all rx test clean package
+.PHONY: all rx test clean package stats
 
 all: build/epzminer $(RXLIB)
 
@@ -57,5 +58,8 @@ package: all
 	./scripts/package.sh
 	./scripts/package-hiveos.sh
 	./scripts/package-linux.sh
+
+stats:
+	./scripts/stats-github.sh
 
 -include $(DEP)

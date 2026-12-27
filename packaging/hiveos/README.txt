@@ -2,7 +2,7 @@ EPZminer 1.0.2 pour HiveOS - mineur personnalise (Epic Cash rx/epic + Zecnero rx
 ==============================================================================================
 
 Archive HiveOS : epzminer-1.0.2.tar.gz (dossier epzminer/ a l'interieur)
-Installation URL : https://github.com/iwen31000/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz
+Installation URL : https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz
 
 EPZminer est un mineur CPU original (C++17) qui mine :
   - Epic Cash  sur les blocs RandomX  (rx/epic, pool EPIC principal) ;
@@ -36,7 +36,7 @@ Installation dans HiveOS
 ------------------------
   1. HiveOS -> Miners -> Ajouter un mineur personnalise (Custom miner).
   2. Nom du mineur : epzminer
-     URL d'installation : https://github.com/iwen31000/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz
+     URL d'installation : https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz
      (HiveOS telecharge l'archive, la decompresse dans /hive/miners/custom/epzminer et
      se met a jour tout seul quand une nouvelle URL est indiquee.)
   3. Creer une flight sheet avec le mineur "epzminer" (ou "Custom" avec le nom epzminer) :

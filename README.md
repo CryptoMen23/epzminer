@@ -17,7 +17,7 @@ isolément et chargées par `dlopen` :
 
 Frais de développement : **1 % du temps de minage** (voir [Frais de développement](#frais-de-développement-1-)).
 
-Dépôt : <https://github.com/iwen31000/epzminer> — licence MIT (voir `LICENSE`).
+Dépôt : <https://github.com/CryptoMen23/epzminer> — licence MIT (voir `LICENSE`).
 
 ## Performances (1.0.1)
 
@@ -171,7 +171,7 @@ unique `epzminer/`) : `epzminer`, les deux `.so`, `h-manifest.conf`, `h-config.s
 `h-run.sh`, `h-stats.sh`, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.txt` et `source/`.
 
 - **Installation** : HiveOS → Miners → mineur personnalisé, nom `epzminer`, URL
-  d'installation `https://github.com/iwen31000/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz`.
+  d'installation `https://github.com/CryptoMen23/epzminer/releases/download/v1.0.2/epzminer-1.0.2.tar.gz`.
 - **Flight sheet** : `Wallet and worker template` (le `%WORKER_NAME%` est remplacé),
   `Pool URL`, `Pass`, et `Extra config arguments` pour les options (`-t N`,
   `--donate-level N`, `--api-port N`, ou un second pool

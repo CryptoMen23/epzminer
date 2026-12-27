@@ -3,7 +3,7 @@
 #   make rx         : (re)construit uniquement les bibliotheques RandomX
 #   make clean      : nettoie build/
 #   make test       : auto-test RandomX + protocole
-#   make package    : construit l'archive mmpOS dans dist/
+#   make package    : construit les archives mmpOS et HiveOS dans dist/
 
 CXX      ?= g++
 CC       ?= gcc
@@ -55,5 +55,6 @@ clean:
 
 package: all
 	./scripts/package.sh
+	./scripts/package-hiveos.sh
 
 -include $(DEP)

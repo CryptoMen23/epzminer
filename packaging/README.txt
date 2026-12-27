@@ -41,6 +41,9 @@ Contenu du paquet
   THIRD_PARTY_NOTICES.txt licences RandomX (BSD-3), vecteurs Zecnero (MIT/Apache-2.0)
   source/                 code source complet (src/, Makefile, scripts/, third_party/)
   L'empreinte SHA-256 de l'archive accompagne le fichier .tar.gz.
+  Un paquet HiveOS distinct (epzminer-1.0.2.tar.gz, scripts h-manifest.conf,
+  h-config.sh, h-run.sh, h-stats.sh) est publie a cote de ce paquet mmpOS :
+  voir packaging/hiveos/README.txt dans le code source.
 
 Optimisations de debit (1.0.1)
 ------------------------------

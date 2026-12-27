@@ -262,6 +262,21 @@ watchers, téléchargements de chaque fichier des releases, vues et clones du d�
   frais des pools : les fenêtres de frais de 1 % n'arrivent qu'après ~99 min de minage
   utilisateur, sur le pool de chaque utilisateur.
 
+### Portefeuilles de frais sur les pools
+
+```bash
+make stats-pool       # ou ./scripts/stats-pool.sh [portefeuille_epic] [portefeuille_zmr]
+```
+
+Interroge l'API de `pool.zecnero.org` (`/api/miner/<adresse>`) et le tableau de bord de
+`epic.iniaku.my.id` (`/wallet?account=<portefeuille>`) et affiche pour chaque pièce :
+solde, immature, en cours, total payé, hashrate, workers et dernier paiement.
+
+Le client de frais EPZminer se connecte avec le portefeuille seul (sans nom de worker) :
+il apparaît sur les pools comme worker **`default`** (les autres workers sont les rigs
+de l'utilisateur). Les frais minés sur un autre pool que ceux-ci n'apparaissent pas dans
+`make stats-pool` : ils sont payés sur le même portefeuille par l'autre pool.
+
 ## Licence
 
 MIT (voir `LICENSE`, copie dans `packaging/LICENSE`). Composants tiers : RandomX (BSD-3, avec

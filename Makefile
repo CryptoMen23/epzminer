@@ -5,6 +5,7 @@
 #   make test       : auto-test RandomX + protocole
 #   make package    : construit les archives mmpOS, HiveOS et Linux dans dist/
 #   make stats      : statistiques GitHub (telechargements, vues, clones, etoiles)
+#   make stats-pool : portefeuilles de frais sur les pools (Zecnero + Epic Cash)
 
 CXX      ?= g++
 CC       ?= gcc
@@ -20,7 +21,7 @@ DEP := $(OBJ:.o=.d)
 
 RXLIB := build/libepzminer_rxzmr.so build/libepzminer_rxepic.so
 
-.PHONY: all rx test clean package stats
+.PHONY: all rx test clean package stats stats-pool
 
 all: build/epzminer $(RXLIB)
 
@@ -61,5 +62,8 @@ package: all
 
 stats:
 	./scripts/stats-github.sh
+
+stats-pool:
+	./scripts/stats-pool.sh
 
 -include $(DEP)

@@ -132,5 +132,5 @@ fi
 echo
 echo "Notes :"
 echo "  - Vues et clones incluent les robots et ne couvrent que 14 jours."
-echo "  - L'usage reel du mineur se voit sur les portefeuilles de frais"
-echo "    (fenetres de frais de 1 %, apres ~99 min de minage utilisateur) sur les pools."
+echo "  - L'usage reel du mineur se voit avec 'make stats-pool' : portefeuilles de frais"
+echo "    sur les pools (worker 'default', fenetres de 1 % apres ~99 min de minage)."

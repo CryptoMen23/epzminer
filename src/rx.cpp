@@ -1,11 +1,11 @@
 #include "rx.h"
 #include "log.h"
+#include "platform.h"
 #include "util.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <dlfcn.h>
 #include <vector>
 
 namespace epz {
@@ -13,16 +13,15 @@ namespace epz {
 bool RxApi::load(const std::string &path, std::string &error)
 {
     unload();
-    handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    std::string lerr;
+    handle = lib_open(path, &lerr);
     if (!handle) {
-        const char *e = dlerror();
-        error = "chargement de " + path + " impossible : " + (e ? e : "erreur inconnue");
+        error = "chargement de " + path + " impossible : " + (lerr.empty() ? "erreur inconnue" : lerr);
         return false;
     }
 
     auto sym = [&](const char *name, auto &dst) -> bool {
-        dlerror();
-        void *p = dlsym(handle, name);
+        void *p = lib_sym(handle, name);
         if (!p) {
             error = std::string("symbole manquant dans ") + path + " : " + name;
             return false;
@@ -49,8 +48,7 @@ bool RxApi::load(const std::string &path, std::string &error)
         return false;
     }
     // Symbole optionnel : present dans la bibliotheque RandomX v2 (rx/zecnero2).
-    dlerror();
-    void *pc = dlsym(handle, "randomx_calculate_commitment");
+    void *pc = lib_sym(handle, "randomx_calculate_commitment");
     commitment = pc ? reinterpret_cast<void (*)(const void *, size_t, const void *, void *)>(pc) : nullptr;
     return true;
 }
@@ -58,7 +56,7 @@ bool RxApi::load(const std::string &path, std::string &error)
 void RxApi::unload()
 {
     if (handle) {
-        dlclose(handle);
+        lib_close(handle);
         handle = nullptr;
     }
 }
@@ -227,7 +225,7 @@ void RxVariant::do_init(const std::string &seed_hex)
 {
     std::vector<u8> seed;
     if (!from_hex(seed_hex, seed) || seed.size() != 32) {
-        LOG_E("randomx", "%s : graine invalide (%zu octets)", label_.c_str(), seed.size());
+        LOG_E("randomx", "%s : graine invalide (%llu octets)", label_.c_str(), static_cast<unsigned long long>(seed.size()));
         return;
     }
 
@@ -411,7 +409,7 @@ int run_self_test(const std::string &lib_dir)
     {
         u8 key[32] = {};
         u8 input[128] = {};
-        all_ok = self_test_one("rx/epic", lib_dir + "/libepzminer_rxepic.so", false, key, sizeof(key), input,
+        all_ok = self_test_one("rx/epic", lib_dir + "/" + rx_lib_file("libepzminer_rxepic"), false, key, sizeof(key), input,
                                sizeof(input), "3adb57cd3a05db9dd2139472dbbf647a3133e04353b8324969ff3ae62314e8f4",
                                std::string(), all_ok);
     }
@@ -425,7 +423,7 @@ int run_self_test(const std::string &lib_dir)
             continue;
         }
         const u8 dummy = 0;
-        all_ok = self_test_one("rx/zecnero2", lib_dir + "/libepzminer_rxzmr.so", true, key.data(), key.size(),
+        all_ok = self_test_one("rx/zecnero2", lib_dir + "/" + rx_lib_file("libepzminer_rxzmr"), true, key.data(), key.size(),
                                input.empty() ? &dummy : input.data(), input.size(), vec.hash, vec.commitment, all_ok);
     }
 

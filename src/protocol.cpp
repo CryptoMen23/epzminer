@@ -218,9 +218,9 @@ void PoolClient::parse_epic_job(const Json *params)
     if (key == last_epic_key_) return;
     last_epic_key_ = key;
 
-    LOG_I("net", "%s : job EPIC randomx hauteur %llu (job_id %llu, diff %s, %zu octets, graine %s...)", log_label_.c_str(),
+    LOG_I("net", "%s : job EPIC randomx hauteur %llu (job_id %llu, diff %s, %llu octets, graine %s...)", log_label_.c_str(),
           static_cast<unsigned long long>(msg.height), static_cast<unsigned long long>(msg.job_id),
-          format_diff(msg.diff).c_str(), j.blob.size(), msg.seed_hex.substr(0, 16).c_str());
+          format_diff(msg.diff).c_str(), static_cast<unsigned long long>(j.blob.size()), msg.seed_hex.substr(0, 16).c_str());
     if (dev_) {
         msg.job->dev = true;
         coord_->on_dev_epic_status(true, msg.job, msg.algorithm, msg.height, msg.diff);
@@ -244,9 +244,9 @@ void PoolClient::parse_zmr_job(const Json *params)
     if (key == last_zmr_key_) return;
     last_zmr_key_ = key;
 
-    LOG_I("net", "%s : job ZMR rx/zecnero2 hauteur %llu (diff %s, %zu octets, graine %s...)", log_label_.c_str(),
-          static_cast<unsigned long long>(job->height), format_diff(job->diff).c_str(), job->blob.size(),
-          seed_hex.substr(0, 16).c_str());
+    LOG_I("net", "%s : job ZMR rx/zecnero2 hauteur %llu (diff %s, %llu octets, graine %s...)", log_label_.c_str(),
+          static_cast<unsigned long long>(job->height), format_diff(job->diff).c_str(),
+          static_cast<unsigned long long>(job->blob.size()), seed_hex.substr(0, 16).c_str());
     job->dev = dev_;
     if (dev_) coord_->on_dev_zmr_job(job);
     else coord_->on_zmr_job(job);

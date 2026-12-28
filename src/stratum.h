@@ -236,7 +236,7 @@ private:
     Stream stream_;
     std::thread thread_;
     std::atomic<bool> stop_{false};
-    int wake_pipe_[2] = {-1, -1};
+    socket_t wake_pipe_[2] = {kInvalidSocket, kInvalidSocket};
 
     std::string line_buf_;
     std::string rpc_id_;

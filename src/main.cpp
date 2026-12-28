@@ -3,6 +3,7 @@
 #include "core.h"
 #include "log.h"
 #include "msr.h"
+#include "platform.h"
 #include "rx.h"
 #include "stratum.h"
 #include "util.h"
@@ -16,11 +17,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <pthread.h>
-#include <sched.h>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 namespace epz {
@@ -32,16 +30,6 @@ volatile sig_atomic_t g_stop = 0;
 void on_signal(int)
 {
     g_stop = 1;
-}
-
-std::string exe_dir()
-{
-    char buf[4096] = {};
-    const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n <= 0) return ".";
-    std::string path(buf, static_cast<size_t>(n));
-    const size_t slash = path.rfind('/');
-    return slash == std::string::npos ? std::string(".") : path.substr(0, slash);
 }
 
 std::string resolve_lib_dir(const Options &opt, const std::string &def)
@@ -114,7 +102,7 @@ void print_config(const Options &opt, const std::string &lib_dir)
 int run_benchmark(const Options &opt, const std::string &lib_dir)
 {
     const std::string label = opt.bench_rxepic ? "rx/epic" : "rx/zecnero2";
-    const std::string lib_path = lib_dir + (opt.bench_rxepic ? "/libepzminer_rxepic.so" : "/libepzminer_rxzmr.so");
+    const std::string lib_path = lib_dir + "/" + rx_lib_file(opt.bench_rxepic ? "libepzminer_rxepic" : "libepzminer_rxzmr");
     RxApi api;
     std::string err;
     if (!api.load(lib_path, err)) {
@@ -157,7 +145,7 @@ int run_benchmark(const Options &opt, const std::string &lib_dir)
 
     u8 seed[32] = {};
     api.init_cache(cache, seed, sizeof(seed));
-    const int hw = std::max(1, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)));
+    const int hw = std::max(1, cpu_count());
     const int init_threads = opt.init_threads > 0 ? opt.init_threads : hw;
     const u64 ti = steady_ms();
     if (dataset) rx_init_dataset_parallel(api, dataset, cache, init_threads);
@@ -169,17 +157,8 @@ int run_benchmark(const Options &opt, const std::string &lib_dir)
     // Affinite CPU des threads de benchmark (meme logique que les threads de minage).
     std::vector<int> cpus;
     if (opt.affinity) {
-        if (!opt.cpus.empty()) {
-            cpus = opt.cpus; // ordre topologique (coeurs physiques d'abord)
-        } else {
-            cpu_set_t set;
-            CPU_ZERO(&set);
-            if (sched_getaffinity(0, sizeof(set), &set) == 0) {
-                for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-                    if (CPU_ISSET(cpu, &set)) cpus.push_back(cpu);
-                }
-            }
-        }
+        if (!opt.cpus.empty()) cpus = opt.cpus; // ordre topologique (coeurs physiques d'abord)
+        else cpus = allowed_cpus();
     }
     std::atomic<u64> hashes{0};
     std::atomic<bool> run{true};
@@ -187,12 +166,7 @@ int run_benchmark(const Options &opt, const std::string &lib_dir)
     pool.reserve(static_cast<size_t>(threads));
     for (int t = 0; t < threads; ++t) {
         pool.emplace_back([&api, vm_flags, cache, dataset, &hashes, &run, &cpus, t] {
-            if (!cpus.empty()) {
-                cpu_set_t one;
-                CPU_ZERO(&one);
-                CPU_SET(cpus[static_cast<size_t>(t) % cpus.size()], &one);
-                pthread_setaffinity_np(pthread_self(), sizeof(one), &one);
-            }
+            if (!cpus.empty()) pin_current_thread(cpus[static_cast<size_t>(t) % cpus.size()]);
             randomx_vm *vm = api.create_vm(vm_flags, cache, dataset);
             if (!vm) return;
             std::array<u8, 96> a{}, b{};
@@ -241,7 +215,8 @@ int main(int argc, char **argv)
 {
     using namespace epz;
 
-    bool color = isatty(STDOUT_FILENO) != 0;
+    bool color = stdout_is_tty();
+    if (color) color = enable_vt_colors(); // Windows : sequences ANSI seulement si la console les accepte
     for (int i = 1; i < argc; ++i) {
         if (argv[i] && std::strcmp(argv[i], "--no-color") == 0) color = false;
     }
@@ -286,7 +261,7 @@ int main(int argc, char **argv)
     if (opt.dry_run) {
         bool ok = true;
         for (const auto &p : opt.pools) {
-            const std::string lib = lib_dir + (p.source == Source::Epic ? "/libepzminer_rxepic.so" : "/libepzminer_rxzmr.so");
+            const std::string lib = lib_dir + "/" + rx_lib_file(p.source == Source::Epic ? "libepzminer_rxepic" : "libepzminer_rxzmr");
             RxApi api;
             std::string lerr;
             if (!api.load(lib, lerr)) {
@@ -302,13 +277,7 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
 
-    struct sigaction sa{};
-    sa.sa_handler = on_signal;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
-    sigaction(SIGHUP, &sa, nullptr); // certains lanceurs (screen/mmpOS) arretent le mineur par SIGHUP
-    std::signal(SIGPIPE, SIG_IGN);
+    install_stop_handlers(on_signal); // Ctrl+C, SIGTERM, SIGHUP (POSIX) / console Windows
 
     // Prereglage des registres MSR (AMD Zen 4/5) : sans effet sur les autres CPU,
     // necessite root et /dev/cpu/N/msr ; un echec n'empeche pas le minage.
@@ -327,13 +296,13 @@ int main(int argc, char **argv)
         if (p.source == Source::Zmr) have_zmr = true;
     }
 
-    const int hw = std::max(1, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)));
+    const int hw = std::max(1, cpu_count());
     const int init_threads = opt.init_threads > 0 ? opt.init_threads
                             : (have_epic && have_zmr ? std::max(1, hw / 2) : hw);
 
     std::unique_ptr<RxVariant> rxepic, rxzmr;
     if (have_epic) {
-        rxepic.reset(new RxVariant("rx/epic", lib_dir + "/libepzminer_rxepic.so", init_threads, opt.huge_pages));
+        rxepic.reset(new RxVariant("rx/epic", lib_dir + "/" + rx_lib_file("libepzminer_rxepic"), init_threads, opt.huge_pages));
         std::string e;
         if (!rxepic->load(e) || !rxepic->alloc_memory(e)) {
             LOG_E("randomx", "%s", e.c_str());
@@ -342,7 +311,7 @@ int main(int argc, char **argv)
         rxepic->start();
     }
     if (have_zmr) {
-        rxzmr.reset(new RxVariant("rx/zecnero2", lib_dir + "/libepzminer_rxzmr.so", init_threads, opt.huge_pages, true));
+        rxzmr.reset(new RxVariant("rx/zecnero2", lib_dir + "/" + rx_lib_file("libepzminer_rxzmr"), init_threads, opt.huge_pages, true));
         std::string e;
         if (!rxzmr->load(e) || !rxzmr->alloc_memory(e)) {
             LOG_E("randomx", "%s", e.c_str());

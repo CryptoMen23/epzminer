@@ -5,43 +5,12 @@
 #include "util.h"
 #include "version.h"
 
-#include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
-#include <fstream>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace epz {
 
 namespace {
-
-std::string read_cpu_brand()
-{
-    std::ifstream in("/proc/cpuinfo");
-    std::string line;
-    while (std::getline(in, line)) {
-        if (starts_with(line, "model name")) {
-            const size_t pos = line.find(':');
-            if (pos != std::string::npos) return trim(line.substr(pos + 1));
-        }
-    }
-    return "CPU inconnu";
-}
-
-bool cpu_has_flag(const char *flag)
-{
-    std::ifstream in("/proc/cpuinfo");
-    std::string line;
-    while (std::getline(in, line)) {
-        if (starts_with(line, "flags") || starts_with(line, "Features")) {
-            return (" " + line + " ").find(std::string(" ") + flag + " ") != std::string::npos;
-        }
-    }
-    return false;
-}
 
 Json array_of_numbers(std::initializer_list<double> values)
 {
@@ -64,7 +33,7 @@ const char *status_text(int status)
 } // namespace
 
 ApiServer::ApiServer(Coordinator *coord, HashrateMeter *meter, Stats *stats, const MsrTuner *msr, int port, u64 start_ms)
-    : coord_(coord), meter_(meter), stats_(stats), msr_(msr), port_(port), start_ms_(start_ms), host_(hostname()), brand_(read_cpu_brand())
+    : coord_(coord), meter_(meter), stats_(stats), msr_(msr), port_(port), start_ms_(start_ms), host_(hostname()), brand_(::epz::cpu_brand())
 {
 }
 
@@ -77,28 +46,33 @@ ApiServer::~ApiServer()
 bool ApiServer::start()
 {
     if (running_.load()) return true;
-    listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (listen_fd_ < 0) {
-        LOG_E("api", "socket impossible : %s", std::strerror(errno));
+    std::string nerr;
+    if (!net_init(&nerr)) {
+        LOG_E("api", "%s", nerr.c_str());
+        return false;
+    }
+    listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd_ == kInvalidSocket) {
+        LOG_E("api", "socket impossible : %s", net_error_string(net_last_error()).c_str());
         return false;
     }
     int one = 1;
-    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&one), sizeof(one));
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(static_cast<uint16_t>(port_));
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // 127.0.0.1 uniquement
     if (::bind(listen_fd_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
-        LOG_E("api", "impossible d'écouter sur 127.0.0.1:%d : %s", port_, std::strerror(errno));
-        ::close(listen_fd_);
-        listen_fd_ = -1;
+        LOG_E("api", "impossible d'écouter sur 127.0.0.1:%d : %s", port_, net_error_string(net_last_error()).c_str());
+        net_close(listen_fd_);
+        listen_fd_ = kInvalidSocket;
         return false;
     }
     if (::listen(listen_fd_, 16) != 0) {
-        LOG_E("api", "listen impossible : %s", std::strerror(errno));
-        ::close(listen_fd_);
-        listen_fd_ = -1;
+        LOG_E("api", "listen impossible : %s", net_error_string(net_last_error()).c_str());
+        net_close(listen_fd_);
+        listen_fd_ = kInvalidSocket;
         return false;
     }
     listening_ = true;
@@ -115,9 +89,9 @@ void ApiServer::stop()
 void ApiServer::join()
 {
     if (thread_.joinable()) thread_.join();
-    if (listen_fd_ >= 0) {
-        ::close(listen_fd_);
-        listen_fd_ = -1;
+    if (listen_fd_ != kInvalidSocket) {
+        net_close(listen_fd_);
+        listen_fd_ = kInvalidSocket;
     }
     listening_ = false;
 }
@@ -125,29 +99,26 @@ void ApiServer::join()
 void ApiServer::run()
 {
     while (running_.load()) {
-        pollfd pfd{listen_fd_, POLLIN, 0};
-        const int rc = ::poll(&pfd, 1, 200);
+        PollFd pfd{listen_fd_, kPollIn, 0};
+        const int rc = net_poll(&pfd, 1, 200);
         if (rc <= 0) continue;
-        if (!(pfd.revents & POLLIN)) continue;
-        const int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
-        if (fd < 0) continue;
+        if (!(pfd.revents & kPollIn)) continue;
+        const socket_t fd = ::accept(listen_fd_, nullptr, nullptr);
+        if (fd == kInvalidSocket) continue;
         handle_client(fd);
-        ::close(fd);
+        net_close(fd);
     }
 }
 
-void ApiServer::handle_client(int fd)
+void ApiServer::handle_client(socket_t fd)
 {
-    timeval tv{};
-    tv.tv_sec = 1;
-    tv.tv_usec = 0;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    net_set_timeout(fd, true, 1000);
+    net_set_timeout(fd, false, 1000);
 
     std::string req;
     char buf[2048];
     while (req.size() < 16384) {
-        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        const int n = static_cast<int>(::recv(fd, buf, sizeof(buf), 0));
         if (n <= 0) break;
         req.append(buf, static_cast<size_t>(n));
         if (req.find("\r\n\r\n") != std::string::npos || req.find("\n\n") != std::string::npos) break;
@@ -178,7 +149,7 @@ void ApiServer::handle_client(int fd)
     std::string out = header + body;
     size_t off = 0;
     while (off < out.size()) {
-        const ssize_t n = ::send(fd, out.data() + off, out.size() - off, MSG_NOSIGNAL);
+        const int n = static_cast<int>(::send(fd, out.data() + off, static_cast<int>(out.size() - off), MSG_NOSIGNAL));
         if (n <= 0) break;
         off += static_cast<size_t>(n);
     }
@@ -247,7 +218,7 @@ std::string ApiServer::summary_json() const
 
     Json cpu = Json::object();
     cpu.set("brand", Json::string(brand_));
-    cpu.set("aes", Json::boolean(cpu_has_flag("aes")));
+    cpu.set("aes", Json::boolean(cpu_has_aes()));
     cpu.set("x64", Json::boolean(true));
     cpu.set("sockets", Json::number(static_cast<int64_t>(1)));
     cpu.set("threads", Json::number(static_cast<int64_t>(st.threads)));

@@ -1,9 +1,10 @@
 #pragma once
 
+#include "platform.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <sys/types.h>
 
 namespace epz {
 
@@ -22,9 +23,9 @@ public:
     bool connect(const std::string &host, int port, bool tls, int timeout_ms, std::string &error,
                  const std::string &tls_fingerprint = std::string());
     void close();
-    bool is_open() const { return fd_ >= 0; }
+    bool is_open() const { return fd_ != kInvalidSocket; }
     bool is_tls() const { return tls_active_; }
-    int fd() const { return fd_; }
+    socket_t fd() const { return fd_; }
     // Octets deja dechiffres en attente dans OpenSSL (0 en TCP clair).
     size_t pending() const;
 
@@ -37,7 +38,7 @@ public:
     static std::string normalize_fingerprint(const std::string &raw);
 
 private:
-    int fd_ = -1;
+    socket_t fd_ = kInvalidSocket;
     bool tls_active_ = false;
     void *ssl_ = nullptr;
     void *ctx_ = nullptr;

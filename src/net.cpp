@@ -1,18 +1,9 @@
 #include "net.h"
 #include "util.h"
 
-#include <cerrno>
+#include <algorithm>
 #include <cstring>
-#include <dlfcn.h>
-#include <fcntl.h>
 #include <mutex>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
 
 namespace epz {
 
@@ -31,6 +22,7 @@ struct TlsApi {
     bool tried = false;
     bool ok = false;
     void *lib = nullptr;
+    void *lib2 = nullptr; // libcrypto (Windows : symboles repartis entre les deux DLL)
 
     const void *(*client_method)() = nullptr;
     void *(*ctx_new)(const void *) = nullptr;
@@ -54,6 +46,13 @@ struct TlsApi {
     const void *(*evp_sha256)() = nullptr;
     bool fp_ok = false;
 
+    void *sym_any(const char *name) const
+    {
+        void *p = lib_sym(lib, name);
+        if (!p && lib2) p = lib_sym(lib2, name);
+        return p;
+    }
+
     bool load(std::string &error)
     {
         static std::mutex mutex;
@@ -64,9 +63,26 @@ struct TlsApi {
         }
         tried = true;
 
+#ifdef _WIN32
+        // Les DLL OpenSSL (4.x, 3.x ou 1.1) doivent etre a cote de epzminer.exe ou dans le PATH.
+        const char *ssl_names[] = {"libssl-4-x64.dll", "libssl-4.dll", "libssl-3-x64.dll", "libssl-3.dll",
+                                   "libssl-1_1-x64.dll", "ssleay32.dll"};
+        const char *crypto_names[] = {"libcrypto-4-x64.dll", "libcrypto-4.dll", "libcrypto-3-x64.dll",
+                                      "libcrypto-3.dll", "libcrypto-1_1-x64.dll", "libeay32.dll"};
+        const size_t n = sizeof(ssl_names) / sizeof(ssl_names[0]);
+        for (size_t i = 0; i < n && !lib; ++i) {
+            lib = lib_open(ssl_names[i]);
+            if (lib) lib2 = lib_open(crypto_names[i]);
+        }
+        if (!lib) {
+            load_error = "libssl introuvable (DLL OpenSSL absente : TLS indisponible, stratum+tcp reste utilisable)";
+            error = load_error;
+            return false;
+        }
+#else
         const char *candidates[] = {"libssl.so.3", "libssl.so", "libssl.so.1.1"};
         for (const char *name : candidates) {
-            lib = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
+            lib = lib_open(name);
             if (lib) break;
         }
         if (!lib) {
@@ -74,9 +90,10 @@ struct TlsApi {
             error = load_error;
             return false;
         }
+#endif
 
         auto sym = [&](const char *name, auto &dst) -> bool {
-            void *p = dlsym(lib, name);
+            void *p = sym_any(name);
             if (!p) {
                 load_error = std::string("symbole OpenSSL manquant : ") + name;
                 return false;
@@ -86,16 +103,16 @@ struct TlsApi {
         };
 
         // SSL_pending est optionnel (simple optimisation de lecture TLS).
-        ssl_pending = reinterpret_cast<int (*)(const void *)>(dlsym(lib, "SSL_pending"));
+        ssl_pending = reinterpret_cast<int (*)(const void *)>(sym_any("SSL_pending"));
 
         // Symboles optionnels d'epinglage (absents sur certaines vieilles libssl).
         {
-            void *sp = dlsym(lib, "SSL_get1_peer_certificate");
-            if (!sp) sp = dlsym(lib, "SSL_get_peer_certificate");
+            void *sp = sym_any("SSL_get1_peer_certificate");
+            if (!sp) sp = sym_any("SSL_get_peer_certificate");
             ssl_get_peer_cert = reinterpret_cast<void *(*)(void *)>(sp);
-            void *xf = dlsym(lib, "X509_free");
-            void *xd = dlsym(lib, "X509_digest");
-            void *es = dlsym(lib, "EVP_sha256");
+            void *xf = sym_any("X509_free");
+            void *xd = sym_any("X509_digest");
+            void *es = sym_any("EVP_sha256");
             x509_free = reinterpret_cast<void (*)(void *)>(xf);
             x509_digest = reinterpret_cast<int (*)(const void *, const void *, unsigned char *, unsigned int *)>(xd);
             evp_sha256 = reinterpret_cast<const void *(*)()>(es);
@@ -129,14 +146,6 @@ TlsApi &tls_api()
 {
     static TlsApi api;
     return api;
-}
-
-void set_timeval(int fd, int opt, int ms)
-{
-    timeval tv{};
-    tv.tv_sec = ms / 1000;
-    tv.tv_usec = (ms % 1000) * 1000;
-    setsockopt(fd, SOL_SOCKET, opt, &tv, sizeof(tv));
 }
 
 } // namespace
@@ -181,9 +190,9 @@ void Stream::close()
         if (api.ctx_free) api.ctx_free(ctx_);
         ctx_ = nullptr;
     }
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
+    if (fd_ != kInvalidSocket) {
+        net_close(fd_);
+        fd_ = kInvalidSocket;
     }
     tls_active_ = false;
 }
@@ -192,6 +201,8 @@ bool Stream::connect(const std::string &host, int port, bool tls, int timeout_ms
                      const std::string &tls_fingerprint)
 {
     close();
+
+    if (!net_init(&error)) return false;
 
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
@@ -205,67 +216,71 @@ bool Stream::connect(const std::string &host, int port, bool tls, int timeout_ms
     }
 
     const u64 deadline = steady_ms() + static_cast<u64>(std::max(100, timeout_ms));
-    int last_errno = 0;
-    for (addrinfo *ai = res; ai && fd_ < 0; ai = ai->ai_next) {
-        int fd = ::socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
-        if (fd < 0) {
-            last_errno = errno;
+    std::string last_error;
+    for (addrinfo *ai = res; ai && fd_ == kInvalidSocket; ai = ai->ai_next) {
+        socket_t fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd == kInvalidSocket) {
+            last_error = net_error_string(net_last_error());
             continue;
         }
         int one = 1;
-        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char *>(&one), sizeof(one));
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&one), sizeof(one));
         // Detection rapide des liaisons coupees silencieusement (NAT/routeur) :
         // 20 s d'inactivite puis 3 sondes espacees de 5 s (~35 s au total).
 #ifdef TCP_KEEPIDLE
         {
             int idle = 20, intvl = 5, cnt = 3;
-            setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
-            setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
-            setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+            setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, reinterpret_cast<const char *>(&idle), sizeof(idle));
+            setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, reinterpret_cast<const char *>(&intvl), sizeof(intvl));
+            setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, reinterpret_cast<const char *>(&cnt), sizeof(cnt));
         }
 #endif
-        const int flags = fcntl(fd, F_GETFL, 0);
-        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        net_set_blocking(fd, false);
 
-        int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
-        if (rc != 0 && errno == EINPROGRESS) {
+        int rc = ::connect(fd, ai->ai_addr, static_cast<int>(ai->ai_addrlen));
+        int conn_err = rc == 0 ? 0 : net_last_error();
+        if (rc != 0 && net_error_is_in_progress(conn_err)) {
             const u64 now = steady_ms();
             const int remain = now < deadline ? static_cast<int>(deadline - now) : 0;
-            pollfd pfd{fd, POLLOUT, 0};
-            rc = ::poll(&pfd, 1, remain);
+            PollFd pfd{fd, kPollOut, 0};
+            rc = net_poll(&pfd, 1, remain);
             if (rc > 0) {
-                int so_error = 0;
-                socklen_t len = sizeof(so_error);
-                getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
-                if (so_error == 0) rc = 0;
-                else {
-                    errno = so_error;
+                const int so_error = net_get_error(fd);
+                if (so_error == 0) {
+                    rc = 0;
+                    conn_err = 0;
+                } else {
+                    conn_err = so_error;
                     rc = -1;
                 }
             } else {
-                if (rc == 0) errno = ETIMEDOUT;
+                if (rc == 0) last_error = "délai dépassé";
+                else last_error = net_error_string(net_last_error());
                 rc = -1;
             }
+        } else if (rc != 0) {
+            last_error = net_error_string(conn_err ? conn_err : net_last_error());
         }
         if (rc != 0) {
-            last_errno = errno ? errno : ECONNREFUSED;
-            ::close(fd);
+            if (last_error.empty()) last_error = net_error_string(conn_err);
+            net_close(fd);
             continue;
         }
-        fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+        net_set_blocking(fd, true);
         fd_ = fd;
     }
     freeaddrinfo(res);
 
-    if (fd_ < 0) {
-        error = std::string("connexion à ") + host + ":" + service + " impossible : " + std::strerror(last_errno);
+    if (fd_ == kInvalidSocket) {
+        error = std::string("connexion à ") + host + ":" + service + " impossible : " +
+                (last_error.empty() ? "refusée" : last_error);
         return false;
     }
 
     if (!tls) {
-        set_timeval(fd_, SO_RCVTIMEO, 200);
-        set_timeval(fd_, SO_SNDTIMEO, 5000);
+        net_set_timeout(fd_, true, 200);
+        net_set_timeout(fd_, false, 5000);
         return true;
     }
 
@@ -303,20 +318,19 @@ bool Stream::connect(const std::string &host, int port, bool tls, int timeout_ms
         close();
         return false;
     }
-    api.ssl_set_fd(ssl_, fd_);
+    api.ssl_set_fd(ssl_, static_cast<int>(fd_));
     api.ssl_ctrl(ssl_, kSslCtrlSetTlsextHostname, 0 /* TLSEXT_NAMETYPE_host_name */,
                  const_cast<char *>(host.c_str()));
 
-    set_timeval(fd_, SO_RCVTIMEO, std::min(timeout_ms, 8000));
-    set_timeval(fd_, SO_SNDTIMEO, std::min(timeout_ms, 8000));
+    net_set_timeout(fd_, true, std::min(timeout_ms, 8000));
+    net_set_timeout(fd_, false, std::min(timeout_ms, 8000));
 
     for (;;) {
-        errno = 0;
         const int rc = api.ssl_connect(ssl_);
         if (rc == 1) break;
         const int se = api.ssl_get_error(ssl_, rc);
         const bool transient = (se == kSslErrorWantRead || se == kSslErrorWantWrite ||
-                                (se == kSslErrorSyscall && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)));
+                                (se == kSslErrorSyscall && net_error_is_transient(net_last_error())));
         if (transient && steady_ms() < deadline) continue;
         if (transient) error = "handshake TLS : délai dépassé";
         else error = "handshake TLS échoué (code " + std::to_string(se) + ")";
@@ -357,8 +371,8 @@ bool Stream::connect(const std::string &host, int port, bool tls, int timeout_ms
         }
     }
 
-    set_timeval(fd_, SO_RCVTIMEO, 200);
-    set_timeval(fd_, SO_SNDTIMEO, 5000);
+    net_set_timeout(fd_, true, 200);
+    net_set_timeout(fd_, false, 5000);
     return true;
 }
 
@@ -373,19 +387,25 @@ size_t Stream::pending() const
 
 ssize_t Stream::read_some(void *buf, size_t len, std::string &error)
 {
-    if (fd_ < 0) {
+    if (fd_ == kInvalidSocket) {
         error = "flux fermé";
         return -1;
     }
     if (tls_active_) {
         TlsApi &api = tls_api();
-        errno = 0;
         const int n = api.ssl_read(ssl_, buf, static_cast<int>(std::min<size_t>(len, 1u << 20)));
         if (n > 0) return n;
         const int se = api.ssl_get_error(ssl_, n);
         if (se == kSslErrorWantRead || se == kSslErrorWantWrite) return 0;
-        if (se == kSslErrorSyscall && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
-        if (se == kSslErrorZeroReturn || (se == kSslErrorSyscall && errno == 0)) {
+        if (se == kSslErrorSyscall) {
+            const int le = net_last_error();
+            if (net_error_is_transient(le)) return 0;
+            if (le == 0) {
+                error = "connexion fermée par le pool";
+                return -1;
+            }
+        }
+        if (se == kSslErrorZeroReturn) {
             error = "connexion fermée par le pool";
             return -1;
         }
@@ -393,21 +413,21 @@ ssize_t Stream::read_some(void *buf, size_t len, std::string &error)
         return -1;
     }
 
-    errno = 0;
-    const ssize_t n = ::recv(fd_, buf, len, 0);
+    const int n = static_cast<int>(::recv(fd_, static_cast<char *>(buf), static_cast<int>(std::min<size_t>(len, 1u << 20)), 0));
     if (n > 0) return n;
     if (n == 0) {
         error = "connexion fermée par le pool";
         return -1;
     }
-    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
-    error = std::string("lecture échouée : ") + std::strerror(errno);
+    const int err = net_last_error();
+    if (net_error_is_transient(err)) return 0;
+    error = "lecture échouée : " + net_error_string(err);
     return -1;
 }
 
 bool Stream::write_all(const void *data, size_t len, int timeout_ms, std::string &error)
 {
-    if (fd_ < 0) {
+    if (fd_ == kInvalidSocket) {
         error = "flux fermé";
         return false;
     }
@@ -418,15 +438,15 @@ bool Stream::write_all(const void *data, size_t len, int timeout_ms, std::string
     while (off < len) {
         if (tls_active_) {
             TlsApi &api = tls_api();
-            errno = 0;
             const int n = api.ssl_write(ssl_, p + off, static_cast<int>(std::min<size_t>(len - off, 1u << 20)));
             if (n > 0) {
                 off += static_cast<size_t>(n);
                 continue;
             }
             const int se = api.ssl_get_error(ssl_, n);
-            if (se != kSslErrorWantRead && se != kSslErrorWantWrite &&
-                !(se == kSslErrorSyscall && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) {
+            const bool transient = (se == kSslErrorWantRead || se == kSslErrorWantWrite ||
+                                    (se == kSslErrorSyscall && net_error_is_transient(net_last_error())));
+            if (!transient) {
                 error = "écriture TLS échouée (code " + std::to_string(se) + ")";
                 return false;
             }
@@ -434,26 +454,25 @@ bool Stream::write_all(const void *data, size_t len, int timeout_ms, std::string
                 error = "écriture TLS : délai dépassé";
                 return false;
             }
-            pollfd pfd{fd_, static_cast<short>(se == kSslErrorWantRead ? POLLIN : POLLOUT), 0};
-            ::poll(&pfd, 1, 100);
+            PollFd pfd{fd_, static_cast<short>(se == kSslErrorWantRead ? kPollIn : kPollOut), 0};
+            net_poll(&pfd, 1, 100);
         } else {
-            errno = 0;
-            const ssize_t n = ::send(fd_, p + off, len - off, MSG_NOSIGNAL);
+            const int n = static_cast<int>(::send(fd_, p + off, static_cast<int>(std::min<size_t>(len - off, 1u << 20)), MSG_NOSIGNAL));
             if (n > 0) {
                 off += static_cast<size_t>(n);
                 continue;
             }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            const int err = net_last_error();
+            if (net_error_is_transient(err)) {
                 if (steady_ms() >= deadline) {
                     error = "écriture : délai dépassé";
                     return false;
                 }
-                pollfd pfd{fd_, POLLOUT, 0};
-                ::poll(&pfd, 1, 100);
+                PollFd pfd{fd_, kPollOut, 0};
+                net_poll(&pfd, 1, 100);
                 continue;
             }
-            error = std::string("écriture échouée : ") + std::strerror(errno);
+            error = "écriture échouée : " + net_error_string(err);
             return false;
         }
     }

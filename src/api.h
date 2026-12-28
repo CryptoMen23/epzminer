@@ -2,6 +2,7 @@
 
 #include "core.h"
 #include "msr.h"
+#include "platform.h"
 #include "stratum.h"
 
 #include <atomic>
@@ -31,7 +32,7 @@ public:
 
 private:
     void run();
-    void handle_client(int fd);
+    void handle_client(socket_t fd);
     std::string route(const std::string &method, const std::string &path, int &status) const;
 
     Coordinator *coord_ = nullptr;
@@ -39,7 +40,7 @@ private:
     Stats *stats_ = nullptr;
     const MsrTuner *msr_ = nullptr;
     int port_ = 0;
-    int listen_fd_ = -1;
+    socket_t listen_fd_ = kInvalidSocket;
     u64 start_ms_ = 0;
     std::string host_;
     std::string brand_;

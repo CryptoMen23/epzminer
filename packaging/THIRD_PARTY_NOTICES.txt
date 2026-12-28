@@ -70,6 +70,12 @@ v2f/v2-vectors), distribues sous licence MIT ou Apache-2.0 au choix
 Copyright (c) 2026 Zecnero contributors.
 
 ------------------------------------------------------------------------
-OpenSSL (charge dynamiquement a l'execution, uniquement pour TLS)
-Les bibliotheques systeme libssl/libcrypto ne sont pas redistribuees dans
-ce paquet ; elles sont utilisees si presentes sur la machine.
+OpenSSL 4.1.1 (https://www.openssl.org) - Apache-2.0
+Charge dynamiquement a l'execution, uniquement pour TLS.
+Sous Linux, les bibliotheques systeme libssl/libcrypto ne sont pas
+redistribuees ; elles sont utilisees si presentes sur la machine.
+Dans l'archive Windows (epzminer-1.0.2-windows-x64.zip), libssl-4-x64.dll
+et libcrypto-4-x64.dll proviennent du paquet MSYS2
+mingw-w64-x86_64-openssl-4.1.1-3 (compilation officielle OpenSSL pour
+MinGW-w64) et sont redistribuees sous licence Apache-2.0 ; le texte de la
+licence accompagne l'archive dans openssl-LICENSE.txt.

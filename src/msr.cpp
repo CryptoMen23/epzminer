@@ -6,8 +6,10 @@
 #include <cstdio>
 #include <cstring>
 #include <cpuid.h>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 namespace epz {
 
@@ -86,6 +88,7 @@ Preset detect_preset()
     return p;
 }
 
+#ifndef _WIN32
 bool msr_read(int fd, uint32_t reg, uint64_t &value)
 {
     return ::pread(fd, &value, sizeof(value), static_cast<off_t>(reg)) == static_cast<ssize_t>(sizeof(value));
@@ -95,6 +98,7 @@ bool msr_write(int fd, uint32_t reg, uint64_t value)
 {
     return ::pwrite(fd, &value, sizeof(value), static_cast<off_t>(reg)) == static_cast<ssize_t>(sizeof(value));
 }
+#endif
 
 } // namespace
 
@@ -130,6 +134,12 @@ bool MsrTuner::apply(std::string &message)
     }
     preset_name_ = preset.name;
 
+#ifdef _WIN32
+    // Windows n'expose pas /dev/cpu/N/msr : le prereglage demanderait un pilote
+    // noyau (WinRing0 & co). Le minage continue normalement sans.
+    message = "prereglement MSR non disponible sous Windows (pilote noyau requis ; sans effet sur le minage)";
+    return false;
+#else
     const long n = sysconf(_SC_NPROCESSORS_ONLN);
     const int cpus = n > 0 ? static_cast<int>(n) : 1;
     int opened = 0;
@@ -187,11 +197,13 @@ bool MsrTuner::apply(std::string &message)
     }
     message = buf;
     return true;
+#endif
 }
 
 void MsrTuner::restore()
 {
     if (saved_.empty()) return;
+#ifndef _WIN32
     int restored = 0;
     for (auto it = saved_.rbegin(); it != saved_.rend(); ++it) {
         char path[64];
@@ -203,6 +215,7 @@ void MsrTuner::restore()
     }
     saved_.clear();
     LOG_I("msr", "valeurs MSR d'origine restaurees (%d registres)", restored);
+#endif
 }
 
 } // namespace epz

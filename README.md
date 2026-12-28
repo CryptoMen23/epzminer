@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/CryptoMen23/epzminer)](https://github.com/CryptoMen23/epzminer/releases)
 ![Téléchargements](https://img.shields.io/github/downloads/CryptoMen23/epzminer/total)
 ![Licence](https://img.shields.io/github/license/CryptoMen23/epzminer)
-![Plateformes](https://img.shields.io/badge/plateformes-Linux%20%7C%20HiveOS%20%7C%20mmpOS-blue)
+![Plateformes](https://img.shields.io/badge/plateformes-Linux%20%7C%20HiveOS%20%7C%20mmpOS%20%7C%20Windows-blue)
 
 Mineur CPU original (C++17) pour **Epic Cash** (`rx/epic`) et **Zecnero** (`rx/zecnero2`).
 Quand Epic Cash est sur un bloc RandomX, EPZminer mine EPIC ; quand le bloc Epic Cash
@@ -15,10 +15,10 @@ bord, journal) est original : aucun code de XMRig, Rabid Miner ou autre mineur n
 utilisé. Les moteurs PoW sont les bibliothèques RandomX officielles (BSD-3), compilées
 isolément et chargées par `dlopen` :
 
-| Bibliothèque | Algorithme | Base |
+| Bibliothèque (Linux / Windows) | Algorithme | Base |
 |---|---|---|
-| `libepzminer_rxepic.so` | `rx/epic` | RandomX v1.2.1 + configuration Epic Cash |
-| `libepzminer_rxzmr.so` | `rx/zecnero2` | RandomX v2.0.1 + sel Argon2d `ZecneroRX\x01` |
+| `libepzminer_rxepic.so` / `.dll` | `rx/epic` | RandomX v1.2.1 + configuration Epic Cash |
+| `libepzminer_rxzmr.so` / `.dll` | `rx/zecnero2` | RandomX v2.0.1 + sel Argon2d `ZecneroRX\x01` |
 
 Frais de développement : **1 % du temps de minage** (voir [Frais de développement](#frais-de-développement-1-)).
 
@@ -92,10 +92,18 @@ de XMRig. C'est un temps de hachage, pas un prélèvement sur les partages de l'
 make -j8          # build/epzminer + libepzminer_rxepic.so + libepzminer_rxzmr.so
 make test         # auto-test RandomX (rx/epic + vecteurs officiels rx/zecnero2) + protocole + frais
 make package      # dist/epzminer-1.0.2-{mmpos,hiveos,linux}.tar.gz + .sha256
+# Windows x64 (compilation croisée MinGW-w64) :
+make windows        # build/win64/epzminer.exe + les deux DLL RandomX
+make package-windows  # dist/epzminer-1.0.2-windows-x64.zip + .sha256
 ```
 
 Prérequis : Linux x86-64, g++ (C++17), make. Pas de dépendance de compilation hors
 libdl/pthread ; OpenSSL (libssl) est chargé dynamiquement, uniquement pour TLS.
+Pour Windows : MinGW-w64 (`sudo apt install g++-mingw-w64-x86-64-posix zip unzip`) ;
+si le préfixe n'est pas dans le `PATH`, indiquer `MINGW_PATH=/chemin/vers/bin` (ou
+`MINGW_CXX`/`MINGW_CC`). Les scripts sont `scripts/build_windows.sh`,
+`scripts/build_randomx_windows.sh` et `scripts/package-windows.sh` ; le code partagé
+Linux/Windows passe par `src/platform_posix.cpp` / `src/platform_win.cpp`.
 
 ## Utilisation
 
@@ -212,6 +220,32 @@ de mineur personnalisé HiveOS : `epzminer`, les deux `.so`, `h-manifest.conf`,
   l'utilisateur (les partages de frais ne sont pas comptés).
 - Détails et exemples de profils : `packaging/hiveos/README.txt`.
 
+## Paquet Windows
+
+`make windows && make package-windows` produit `dist/epzminer-1.0.2-windows-x64.zip`
+(+ `.sha256`) : `epzminer.exe`, `libepzminer_rxepic.dll`, `libepzminer_rxzmr.dll`,
+`libssl-4-x64.dll` et `libcrypto-4-x64.dll` (OpenSSL 4.1.1, TCP + TLS), `README.txt`,
+`LICENSE`, `THIRD_PARTY_NOTICES.txt`, `openssl-LICENSE.txt` et `source/`.
+
+```powershell
+Expand-Archive .\epzminer-1.0.2-windows-x64.zip -DestinationPath .
+cd .\epzminer-1.0.2
+.\epzminer.exe --self-test
+.\epzminer.exe -o stratum.zecnero.org:3333 -a rx/zecnero2 `
+               -u "nu1...<votre_adresse>.<worker>" -p x -t 16 --api-port 4444
+```
+
+- Windows 10/11 x64 ; aucune runtime Visual C++ à installer (exe et DLL RandomX liés
+  statiquement à GCC/winpthreads, seules les DLL système KERNEL32/msvcrt/WS2_32 sont
+  requises). Garder les DLL à côté de `epzminer.exe` (ou `--lib-dir <dossier>`).
+- TLS (port 3334, `stratum+ssl://`) via les DLL OpenSSL 4 fournies, chargées
+  dynamiquement ; sans elles, `stratum+tcp` reste utilisable.
+- Threads automatiques et affinité via `GetLogicalProcessorInformationEx`/SetThreadAffinityMask
+  (groupe processeur 0, 64 CPU logiques max) ; hugepages 2 Mo si `SeLockMemoryPrivilege`,
+  sinon repli automatique sur la mémoire classique.
+- MSR AMD non disponible sous Windows (pas d'accès `/dev/cpu/N/msr` sans pilote noyau) :
+  le journal l'indique et le minage continue. Voir `packaging/windows/README.txt`.
+
 ## Journal (nouvelles lignes 1.0.1)
 
 ```
@@ -242,6 +276,11 @@ de mineur personnalisé HiveOS : `epzminer`, les deux `.so`, `h-manifest.conf`,
   validée sur `stratum.zecnero.org:3333` avec `--donate-level 50` : 60 s utilisateur, 60 s
   de frais, partage de frais accepté, retour immédiat au minage utilisateur, API
   `epzminer.donate` et tableau de bord à jour).
+- Windows x64 (1.0.2) : archive `epzminer-1.0.2-windows-x64.zip` validée sous Wine 9
+  (couche de portabilité `src/platform_win.cpp`) : `--self-test` complet (rx/epic + 6
+  vecteurs rx/zecnero2 hash/commitment), minage réel sur `stratum.zecnero.org:3333`
+  (job, partage accepté) et TLS 3334 avec empreinte épinglée via OpenSSL 4, API
+  `/1/summary`, affinité/topologie Windows, journal fichier.
 
 ## Statistiques GitHub et suivi
 
@@ -280,8 +319,9 @@ de l'utilisateur). Les frais minés sur un autre pool que ceux-ci n'apparaissent
 ## Licence
 
 MIT (voir `LICENSE`, copie dans `packaging/LICENSE`). Composants tiers : RandomX (BSD-3, avec
-un patch local de l'allocateur pour les pages transparentes 2 Mo), vecteurs Zecnero
-(MIT/Apache-2.0) — voir `packaging/THIRD_PARTY_NOTICES.txt`.
+un patch local de l'allocateur pour les pages transparentes 2 Mo sous Linux), vecteurs Zecnero
+(MIT/Apache-2.0), OpenSSL 4.1.1 (Apache-2.0, DLL redistribuées dans l'archive Windows) —
+voir `packaging/THIRD_PARTY_NOTICES.txt`.
 
 ## Historique
 

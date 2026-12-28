@@ -1,15 +1,20 @@
 #include "topology.h"
 #include "log.h"
+#include "platform.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
-#include <dirent.h>
 #include <fstream>
 #include <map>
-#include <sched.h>
 #include <set>
+#include <vector>
+
+#ifndef _WIN32
+
+#include <dirent.h>
+#include <sched.h>
 #include <unistd.h>
 
 namespace epz {
@@ -93,14 +98,7 @@ ThreadPlan plan_threads(int requested, bool force, int hint_percent)
 {
     ThreadPlan plan;
 
-    std::vector<int> allowed;
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    if (sched_getaffinity(0, sizeof(set), &set) == 0) {
-        for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-            if (CPU_ISSET(cpu, &set)) allowed.push_back(cpu);
-        }
-    }
+    std::vector<int> allowed = allowed_cpus();
     if (allowed.empty()) allowed.push_back(0);
     plan.logical = static_cast<int>(allowed.size());
 
@@ -236,3 +234,136 @@ ThreadPlan plan_threads(int requested, bool force, int hint_percent)
 }
 
 } // namespace epz
+
+#else // _WIN32
+
+namespace epz {
+
+namespace {
+
+template <typename Fn>
+bool enum_lpi(LOGICAL_PROCESSOR_RELATIONSHIP rel, Fn fn)
+{
+    DWORD len = 0;
+    ::GetLogicalProcessorInformationEx(rel, nullptr, &len);
+    if (len == 0) return false;
+    std::vector<unsigned char> buf(len);
+    if (!::GetLogicalProcessorInformationEx(rel, reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()), &len)) {
+        return false;
+    }
+    size_t off = 0;
+    while (off < len) {
+        auto *info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + off);
+        if (info->Size == 0) break;
+        fn(info);
+        off += info->Size;
+    }
+    return true;
+}
+
+} // namespace
+
+ThreadPlan plan_threads(int requested, bool force, int hint_percent)
+{
+    ThreadPlan plan;
+    const std::vector<int> allowed = allowed_cpus();
+    const std::set<int> allowed_set(allowed.begin(), allowed.end());
+    plan.logical = std::max(1, static_cast<int>(allowed.size()));
+
+    // Coeurs physiques et processeurs logiques freres (Windows 7+).
+    std::vector<std::vector<int>> cores;
+    enum_lpi(RelationProcessorCore, [&](PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX info) {
+        if (info->Relationship != RelationProcessorCore) return;
+        const GROUP_AFFINITY ga = info->Processor.GroupMask[0];
+        if (ga.Group != 0) return;
+        std::vector<int> sibs;
+        for (int b = 0; b < 64; ++b) {
+            if (ga.Mask & (static_cast<KAFFINITY>(1) << b)) {
+                if (allowed_set.count(b)) sibs.push_back(b);
+            }
+        }
+        if (!sibs.empty()) cores.push_back(sibs);
+    });
+
+    // Cache L3 total (par domaine CCD/CCX sur AMD, par socket sur Intel).
+    long long l3_bytes = -1;
+    enum_lpi(RelationCache, [&](PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX info) {
+        if (info->Relationship != RelationCache) return;
+        if (info->Cache.Level == 3 && info->Cache.CacheSize > 0) {
+            if (l3_bytes < 0) l3_bytes = 0;
+            l3_bytes += static_cast<long long>(info->Cache.CacheSize);
+        }
+    });
+
+    if (cores.empty()) {
+        plan.source = "defaut";
+        plan.physical = plan.logical;
+        plan.recommended = plan.logical;
+        plan.cpus = allowed;
+    } else {
+        plan.source = "win32";
+        plan.physical = static_cast<int>(cores.size());
+        // Meme formule que sous Linux : (L3 + 1 Mo) / 2 Mo par thread, plafonne
+        // par le nombre de CPU logiques. Sans info L3 : un thread par coeur physique.
+        int capacity = plan.physical;
+        if (l3_bytes > 0) {
+            const long long k = (l3_bytes + (1LL << 20)) / (2LL << 20);
+            capacity = static_cast<int>(std::max<long long>(1, std::min<long long>(k, plan.logical)));
+        }
+        std::sort(cores.begin(), cores.end(), [](const std::vector<int> &a, const std::vector<int> &b) {
+            return a.front() < b.front();
+        });
+        std::vector<int> primary, extra;
+        for (size_t level = 0; static_cast<int>(primary.size()) < capacity; ++level) {
+            bool any = false;
+            for (const auto &c : cores) {
+                if (c.size() <= level) continue;
+                any = true;
+                if (static_cast<int>(primary.size()) < capacity) primary.push_back(c[level]);
+            }
+            if (!any) break;
+        }
+        std::set<int> taken(primary.begin(), primary.end());
+        for (size_t level = 0; level < 16; ++level) {
+            bool any = false;
+            for (const auto &c : cores) {
+                if (c.size() <= level) continue;
+                any = true;
+                if (!taken.count(c[level])) extra.push_back(c[level]);
+            }
+            if (!any) break;
+        }
+        plan.cpus = primary;
+        plan.cpus.insert(plan.cpus.end(), extra.begin(), extra.end());
+        plan.recommended = static_cast<int>(primary.size());
+        if (plan.recommended < 1) {
+            plan.recommended = plan.logical;
+            plan.cpus = allowed;
+        }
+    }
+
+    plan.recommended = std::max(1, std::min(plan.recommended, plan.logical));
+
+    int effective = plan.recommended;
+    if (requested <= 0) {
+        if (hint_percent > 0) {
+            effective = std::max(1, plan.recommended * std::min(100, hint_percent) / 100);
+        }
+    } else {
+        effective = std::min(requested, plan.logical);
+        if (!force) effective = std::min(effective, plan.recommended);
+    }
+    plan.effective = std::max(1, std::min(effective, plan.logical));
+
+    if (static_cast<int>(plan.cpus.size()) < plan.logical) {
+        std::set<int> have(plan.cpus.begin(), plan.cpus.end());
+        for (int cpu : allowed) {
+            if (!have.count(cpu)) plan.cpus.push_back(cpu);
+        }
+    }
+    return plan;
+}
+
+} // namespace epz
+
+#endif

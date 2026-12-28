@@ -1,4 +1,5 @@
 #include "util.h"
+#include "platform.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +10,6 @@
 #include <cstring>
 #include <ctime>
 #include <random>
-#include <unistd.h>
 
 namespace epz {
 
@@ -32,7 +32,11 @@ std::string local_time_ms()
     const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
     const std::time_t t = system_clock::to_time_t(now);
     std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
     localtime_r(&t, &tm);
+#endif
     char buf[96];
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%03d",
                   tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
@@ -161,7 +165,7 @@ u64 rand_u64()
         std::random_device rd;
         std::seed_seq seq{rd(), rd(), rd(), rd(),
                           static_cast<unsigned>(std::chrono::high_resolution_clock::now().time_since_epoch().count()),
-                          static_cast<unsigned>(getpid())};
+                          static_cast<unsigned>(current_pid())};
         return std::mt19937_64(seq);
     }());
     return rng();
@@ -222,8 +226,11 @@ std::string format_duration(u64 seconds)
 std::string hostname()
 {
     char buf[256] = {};
+#ifdef _WIN32
+    net_init();
+#endif
     if (gethostname(buf, sizeof(buf) - 1) != 0) return "inconnu";
-    return buf;
+    return std::string(buf);
 }
 
 } // namespace epz

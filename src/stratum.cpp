@@ -7,11 +7,6 @@
 #include <chrono>
 #include <cinttypes>
 #include <cstring>
-#include <fcntl.h>
-#include <poll.h>
-#include <pthread.h>
-#include <sched.h>
-#include <unistd.h>
 
 namespace epz {
 
@@ -108,13 +103,7 @@ Coordinator::Coordinator(RxVariant *rxzmr, RxVariant *rxepic, HashrateMeter *met
             // physiques repartis sur les CCD), puis le reste (SMT).
             allowed_cpus_ = ordered_cpus;
         } else {
-            cpu_set_t set;
-            CPU_ZERO(&set);
-            if (sched_getaffinity(0, sizeof(set), &set) == 0) {
-                for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-                    if (CPU_ISSET(cpu, &set)) allowed_cpus_.push_back(cpu);
-                }
-            }
+            allowed_cpus_ = allowed_cpus();
         }
         // Un thread par CPU logique au maximum, meme si -t demande davantage.
         if (static_cast<int>(allowed_cpus_.size()) < threads_ && !allowed_cpus_.empty()) {
@@ -643,10 +632,7 @@ Coordinator::Status Coordinator::status() const
 void Coordinator::worker_main(int index)
 {
     if (affinity_ && !allowed_cpus_.empty()) {
-        cpu_set_t set;
-        CPU_ZERO(&set);
-        CPU_SET(allowed_cpus_[static_cast<size_t>(index) % allowed_cpus_.size()], &set);
-        pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+        pin_current_thread(allowed_cpus_[static_cast<size_t>(index) % allowed_cpus_.size()]);
     }
 
     randomx_vm *vm_epic = nullptr;
@@ -813,8 +799,8 @@ PoolClient::PoolClient(PoolConfig cfg, Coordinator *coord, Stats *stats, bool de
       log_label_(dev ? cfg_.label() + " [frais]" : cfg_.label()),
       epic_nonce_high_(rand_u32())
 {
-    if (::pipe2(wake_pipe_, O_NONBLOCK | O_CLOEXEC) != 0) {
-        wake_pipe_[0] = wake_pipe_[1] = -1;
+    if (!wake_init(wake_pipe_)) {
+        wake_pipe_[0] = wake_pipe_[1] = kInvalidSocket;
     }
 }
 
@@ -822,18 +808,14 @@ PoolClient::~PoolClient()
 {
     stop();
     join();
-    if (wake_pipe_[0] >= 0) ::close(wake_pipe_[0]);
-    if (wake_pipe_[1] >= 0) ::close(wake_pipe_[1]);
-    wake_pipe_[0] = wake_pipe_[1] = -1;
+    wake_close(wake_pipe_[0]);
+    wake_close(wake_pipe_[1]);
+    wake_pipe_[0] = wake_pipe_[1] = kInvalidSocket;
 }
 
 void PoolClient::wake()
 {
-    if (wake_pipe_[1] >= 0) {
-        const char b = 1;
-        const ssize_t r = ::write(wake_pipe_[1], &b, 1);
-        (void)r; // un octet suffit ; si le tube est plein, un reveil est deja en attente
-    }
+    wake_signal(wake_pipe_[1]);
 }
 
 void PoolClient::start()
@@ -908,34 +890,33 @@ void PoolClient::run()
             // Attente : donnees du pool (socket) OU partage a envoyer (tube interne).
             // Le reveil par tube permet de soumettre un partage en quelques microsecondes
             // au lieu d'attendre la fin du delai de lecture (jusqu'a 200 ms avant la 1.0.2).
-            bool readable = stream_.fd() >= 0 && stream_.pending() > 0;
+            bool readable = stream_.fd() != kInvalidSocket && stream_.pending() > 0;
             if (!readable) {
-                pollfd pfds[2];
+                PollFd pfds[2];
                 int nfds = 0;
                 int idx_sock = -1, idx_wake = -1;
-                if (stream_.fd() >= 0) {
+                if (stream_.fd() != kInvalidSocket) {
                     idx_sock = nfds;
                     pfds[nfds].fd = stream_.fd();
-                    pfds[nfds].events = POLLIN;
+                    pfds[nfds].events = kPollIn;
                     pfds[nfds].revents = 0;
                     ++nfds;
                 }
-                if (wake_pipe_[0] >= 0) {
+                if (wake_pipe_[0] != kInvalidSocket) {
                     idx_wake = nfds;
                     pfds[nfds].fd = wake_pipe_[0];
-                    pfds[nfds].events = POLLIN;
+                    pfds[nfds].events = kPollIn;
                     pfds[nfds].revents = 0;
                     ++nfds;
                 }
                 if (nfds == 0) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 } else {
-                    const int prc = ::poll(pfds, static_cast<nfds_t>(nfds), 100);
+                    const int prc = net_poll(pfds, static_cast<size_t>(nfds), 100);
                     if (prc > 0) {
-                        if (idx_sock >= 0 && (pfds[idx_sock].revents & (POLLIN | POLLHUP | POLLERR))) readable = true;
-                        if (idx_wake >= 0 && (pfds[idx_wake].revents & POLLIN)) {
-                            char drain[64];
-                            while (::read(wake_pipe_[0], drain, sizeof(drain)) > 0) {}
+                        if (idx_sock >= 0 && (pfds[idx_sock].revents & (kPollIn | kPollErr))) readable = true;
+                        if (idx_wake >= 0 && (pfds[idx_wake].revents & kPollIn)) {
+                            wake_drain(wake_pipe_[0]);
                         }
                     }
                 }

@@ -62,7 +62,10 @@ else
 	done <<< "$dl"
 	total_archives="$(awk -F'\t' '$2 !~ /\.sha256$/ { s += $3 } END { print s + 0 }' <<< "$dl")"
 	total_all="$(awk -F'\t' '{ s += $3 } END { print s + 0 }' <<< "$dl")"
-	echo "  Total archives (hors .sha256) : $total_archives   |   tous fichiers : $total_all"
+	nb_archives="$(awk -F'\t' '$2 !~ /\.sha256$/ { n++ } END { print n + 0 }' <<< "$dl")"
+	nb_files="$(awk -F'\t' '{ n++ } END { print n + 0 }' <<< "$dl")"
+	echo "  Telechargements : $total_archives (archives hors .sha256) | $total_all (tous fichiers)"
+	echo "  Fichiers publies : $nb_archives archives + $((nb_files - nb_archives)) .sha256"
 	echo "  (un compteur repart a zero quand le fichier est remplace sur la release)"
 fi
 
